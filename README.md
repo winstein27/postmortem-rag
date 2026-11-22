@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, acks it, backs off when the queue is unreachable, and stops gracefully on SIGINT or SIGTERM; it does not store anything yet. Storage, chunking, embeddings, retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, acks it, backs off when the queue is unreachable, and stops gracefully on SIGINT or SIGTERM; it does not store anything yet. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Chunking, embeddings, retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -54,13 +54,18 @@ flowchart LR
 | Page download limited to allowed hosts (planned)       | The queue is a system boundary, so the worker must not fetch whatever URL a message carries.                                                                              |
 | SQS API locally via ElasticMQ                          | Same API as Amazon SQS with no account or token. Moving to real SQS only changes `SQS_ENDPOINT` and `SQS_QUEUE_URL`.                                                      |
 | Postgres + pgvector                                    | Vectors, full-text search, and metadata in one database, queried with SQL.                                                                                                |
+| Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                 |
+| Embeddings: Voyage `voyage-4-large`, 1024 dimensions   | Best retrieval quality in the Voyage 4 series, and the corpus fits the free tier. 1024 stays under the 2000-dimension limit of a pgvector HNSW index.                     |
+| Pipeline versions in their own table                   | Each version records its embeddings model and dimensions, so the query API can embed questions with a compatible model. The worker registers its version at startup.      |
 
 ### Idempotency
 
-Planned design, not built yet:
+The schema is in place (`migrations/0001_create_documents_and_chunks.sql`); the worker logic is not built yet:
 
-- `documents` has one row per URL (unique), with the content hash of the extracted text, the pipeline version, and the extracted text itself. `chunks` rows belong to a document.
-- The **pipeline version** changes whenever the chunking rules or the embeddings model change. Without it, reprocessing after such a change would be skipped, because the page content is the same.
+- `documents` has one row per URL (unique), with the extracted title, dates, sections, and text, the content hash, and the pipeline version. `chunks` rows belong to a document.
+- The **content hash** is a SHA-256 of all the extracted data that is stored (title, dates, sections), not of the raw HTML, which changes with every blog deploy. A change in the extraction code that changes its output also changes the hash, so it reprocesses the document on its own.
+- **Dates are written as `'YYYY-MM-DD'` strings** (`date.toISOString().slice(0, 10)`) and read back as strings. `pg` sends a `Date` in the machine's local time zone, so a UTC-midnight date would be stored as the previous day west of UTC.
+- The **pipeline version** is a row in `pipeline_versions` and changes whenever the chunking rules or the embeddings model change. Without it, reprocessing after such a change would be skipped, because the page content is the same.
 - Same content hash and same pipeline version: the message is a no-op. Otherwise the worker deletes the document's chunks and inserts the new ones in a single transaction, so a changed page never leaves old chunks behind.
 - The unique URL makes two workers that receive the same message at the same time converge on one document instead of duplicating it.
 
@@ -71,6 +76,7 @@ Planned design, not built yet:
 - **The 40 s worst case is an estimate.** It assumes a single embeddings call per postmortem and ignores AWS SDK retries and database time. A long post that needs several embeddings calls can exceed it.
 - **The visibility timeout assumes one message per receive.** `SqsQueue.receive` defaults to 10 messages; a worker that processes a batch in sequence would exceed the timeout on the later ones.
 - **Extraction depends on the Cloudflare blog layout.** The article body is read from `.article-content`. If the layout changes, every page fails extraction and its message reaches the DLQ after 3 receives.
+- **The migration runner is minimal.** Each file runs inside the runner's transaction, so a file cannot contain its own `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`. Applied files are not checksummed, so editing one goes unnoticed, and a file numbered below one already applied is applied out of order without a warning.
 - **The incident date comes from the title only.** Posts whose title has no date, common among older postmortems, get no incident date.
 - **Sections are flat.** `h2` and `h3` headings both start a section, so an `h3` section loses the title of the `h2` above it.
 - **Shutdown may outlast the stop timeout.** On SIGINT or SIGTERM the worker cancels a long poll or a backoff wait at once, but finishes the message in progress, which can take about 40 s. `docker stop` waits 10 s and ECS 30 s by default before a SIGKILL; a killed message is not lost, it comes back after the visibility timeout.
@@ -88,6 +94,7 @@ Requirements: Node.js 26 (see `.nvmrc`) and Docker.
 npm install
 cp .env.example .env
 npm run infra:up        # Postgres + pgvector on 5432, ElasticMQ (SQS API) on 9324
+npm run db:migrate      # applies the pending files in migrations/
 npm run smoke           # checks pgvector and sends/receives one message
 npm run queue:stats     # message counts per queue, including the DLQ
 ```
@@ -97,7 +104,7 @@ npm run producer        # enqueue one message per URL in data/urls.txt
 npm run worker          # consume and ingest (in progress); Ctrl+C stops it after the current message
 ```
 
-`npm run infra:down` stops the stack. `docker/postgres/init.sql` runs only when the database volume is created, so after changing it, recreate the volume with `docker compose down -v`.
+`npm run infra:down` stops the stack. Schema changes go in a new numbered file in `migrations/` (`NNNN_name.sql`), never in an applied one; `npm run db:migrate` applies each pending file in its own transaction and records it in `schema_migrations`. `docker/postgres/init.sql` only enables the vector extension, and runs only when the database volume is created, so after changing it, recreate the volume with `docker compose down -v`.
 
 ## Configuration
 
@@ -123,7 +130,7 @@ npm run typecheck
 
 CI (GitHub Actions) runs the typecheck, unit tests, and build on every push and pull request, and the integration tests in a separate job against the same Docker Compose stack.
 
-Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives.
+Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, and that a date round-trips as the same `'YYYY-MM-DD'` string.
 
 ## Project layout
 
@@ -133,6 +140,7 @@ docker/
   elasticmq/elasticmq.conf   ingest queue and DLQ (redrive policy)
   postgres/init.sql          enables the vector extension
 data/urls.txt                postmortem URLs, one per line (texts are not committed)
+migrations/                  numbered SQL migrations: documents, chunks, pipeline_versions
 src/
   config/env.ts              environment validation (Zod)
   queue/sqs-client.ts        SQS client: custom endpoint locally, AWS in production
@@ -143,7 +151,8 @@ src/
   ingest/fetch-page.ts       downloads a page with a timeout; rejects non-2xx and non-HTML
   ingest/extracted-page.ts   ExtractedPage type: title, incident and publish dates, sections, text
   ingest/extract-page.ts     extracts a Cloudflare blog post from HTML (cheerio)
-  db/pool.ts                 pg pool with pgvector types registered
+  db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
+  db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
   producer.ts                one message per URL in data/urls.txt
   worker.ts                  polls the queue; downloads, extracts, and acks each message; graceful shutdown (in progress)
 scripts/                     smoke test and queue stats
@@ -170,7 +179,7 @@ The goal is to measure the system, not just demo it.
 - [x] `data/urls.txt` with the Cloudflare postmortems
 - [x] Producer
 - [x] Worker: receive, download, extract, delete; failures reach the DLQ
-- [ ] Schema and migrations: `documents` (unique URL, content hash, pipeline version, extracted text) and `chunks`
+- [x] Schema and migrations: `documents` (unique URL, content hash, pipeline version, extracted text), `chunks`, and `pipeline_versions`
 - [ ] Chunking (by section, ~500 tokens with overlap), with tests
 - [ ] Embeddings and idempotent replace of a document's chunks
 - [ ] Vector search and `POST /ask` with citations (first end-to-end path)

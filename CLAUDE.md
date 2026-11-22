@@ -16,11 +16,12 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 
 - `npm run infra:up`: Postgres + pgvector (5432) and ElasticMQ (SQS API on 9324). No web UI; `npm run queue:stats` shows message counts, including the DLQ.
 - Configuration comes from environment variables validated in `src/config/env.ts` (see `.env.example`). An empty `SQS_ENDPOINT` means real AWS SQS. Never hardcode endpoints, credentials, or API keys.
-- `docker/postgres/init.sql` runs only when the volume is created: after changing it, `docker compose down -v`.
+- Schema: numbered files in `migrations/` (`NNNN_name.sql`), applied by `npm run db:migrate` (`src/db/migrate.ts`). Never edit an applied migration; add a new one.
+- `docker/postgres/init.sql` only enables the vector extension and runs only when the volume is created: after changing it, `docker compose down -v`.
 
 ## Commands
 
-- `npm run producer`, `npm run worker`, `npm run smoke`, `npm run queue:stats`
+- `npm run producer`, `npm run worker`, `npm run db:migrate`, `npm run smoke`, `npm run queue:stats`
 - `npm run typecheck`
 - `npm run test:unit` (no Docker, no network), `npm run test:watch`, `npm run test:integration` (needs the stack), `npm test` (both)
 
@@ -29,6 +30,11 @@ Before saying a task is done, run `npm run typecheck` and `npm run test:unit`, a
 ## Decisions
 
 - Standard queue, at-least-once delivery, so the worker must be idempotent.
+- Plain SQL with `pg`, no ORM.
+- Embeddings: Voyage `voyage-4-large` through the official `voyageai` SDK, `vector(1024)`. The 4 series shares one vector space, so queries may later use `voyage-4-lite`.
+- `pipeline_versions` table (id, embeddings model, dimensions, description); `documents.pipeline_version` references it. The worker registers its version at startup and fails if the stored model or dimensions differ. Versions are not seeded by migrations.
+- `content_hash`: SHA-256 of the stored extracted data (title, dates, sections), not the raw HTML. `updated_at` is set in the upsert, only when something changed.
+- Dates: `date` columns are written as `'YYYY-MM-DD'` strings (`date.toISOString().slice(0, 10)`), never as a `Date`, which `pg` sends in the local time zone; `src/db/pool.ts` reads them back as strings.
 - Idempotency: `documents` has one row per URL (unique) with the content hash, the pipeline version, and the extracted text; `chunks` belong to a document. Same hash and pipeline version is a no-op; otherwise the document's chunks are replaced in one transaction. The pipeline version changes with the chunking rules or the embeddings model.
 - The worker receives one message at a time (`maxMessages: 1`), because the 60 s visibility timeout is sized for one message (worst case about 40 s: download 10 s, one embeddings call 30 s).
 - `maxReceiveCount` 3 and long polling (20 s).

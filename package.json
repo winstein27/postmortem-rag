@@ -10,6 +10,7 @@
   "scripts": {
     "producer": "tsx --env-file-if-exists=.env src/producer.ts",
     "worker": "tsx --env-file-if-exists=.env src/worker.ts",
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "infra:up": "docker compose up -d --wait",
