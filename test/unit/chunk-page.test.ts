@@ -13,11 +13,15 @@ import type { ExtractedPage } from "../../src/ingest/extracted-page.js";
 // so every expected split can be worked out by hand.
 const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
-/** Small limits keep the fixtures short: max 10 tokens, small under 3. */
+/**
+ * Small limits keep the fixtures short: max 10 tokens, small under 3. The overlap cap
+ * equals the max, so it never trims here; the overlap tests set their own cap.
+ */
 const options: ChunkOptions = {
   countTokens: countWords,
   maxTokens: 10,
   minTokens: 3,
+  maxOverlapTokens: 10,
 };
 
 /** `n` distinct words: "p1 p2 ... pn". */
@@ -313,6 +317,110 @@ describe("chunkPage", () => {
     });
   });
 
+  describe("overlap cap", () => {
+    // Three sentences: 2 + 3 + 2 = 7 tokens.
+    const sentences = "x1 x2. y1 y2 y3. z1 z2.";
+
+    it("repeats a last paragraph within the cap whole", () => {
+      const content = [words(3, "a"), words(4, "b"), words(5, "c")].join("\n\n");
+      const chunks = chunkPage(page([{ title: "Impact", content }]), {
+        ...options,
+        maxOverlapTokens: 4,
+      });
+
+      assert.deepEqual(contents(chunks), [
+        `${words(3, "a")}\n\n${words(4, "b")}`,
+        `${words(4, "b")}\n\n${words(5, "c")}`,
+      ]);
+    });
+
+    it("repeats only the trailing whole sentences that fit in the cap", () => {
+      const content = `${sentences}\n\n${words(4, "q")}`; // 11 tokens
+      const chunks = chunkPage(page([{ title: "Impact", content }]), {
+        ...options,
+        maxOverlapTokens: 5,
+      });
+
+      // y + z = 5 fits; x + y + z = 7 does not.
+      assert.deepEqual(contents(chunks), [
+        sentences,
+        `y1 y2 y3. z1 z2.\n\n${words(4, "q")}`,
+      ]);
+    });
+
+    it("repeats the trailing words when the last sentence alone is over the cap", () => {
+      const paragraph = "x1 x2. y1 y2 y3 y4 y5 y6 y7.";
+      const content = `${paragraph}\n\n${words(3, "q")}`; // 12 tokens
+      const chunks = chunkPage(page([{ title: "Impact", content }]), {
+        ...options,
+        maxOverlapTokens: 4,
+      });
+
+      assert.deepEqual(contents(chunks), [
+        paragraph,
+        `y4 y5 y6 y7.\n\n${words(3, "q")}`,
+      ]);
+    });
+
+    it("repeats the trailing whole lines of code, with their indentation", () => {
+      const code = "fn a() {\n    x = 1\n    y = 2"; // 9 tokens
+      const content = `${code}\n\n${words(3, "q")}`;
+      const chunks = chunkPage(page([{ title: "Config", content }]), {
+        ...options,
+        maxOverlapTokens: 6,
+      });
+
+      assert.deepEqual(contents(chunks), [
+        code,
+        `    x = 1\n    y = 2\n\n${words(3, "q")}`,
+      ]);
+    });
+
+    it("caps the overlap of a piece of a broken paragraph too", () => {
+      // One paragraph of 12 tokens, broken into three sentences of 4.
+      const paragraph = "x1 x2 x3 x4. y1 y2 y3 y4. z1 z2 z3 z4.";
+      const chunks = chunkPage(page([{ title: "Impact", content: paragraph }]), {
+        ...options,
+        maxOverlapTokens: 2,
+      });
+
+      assert.deepEqual(contents(chunks), [
+        "x1 x2 x3 x4. y1 y2 y3 y4.",
+        "y3 y4. z1 z2 z3 z4.",
+      ]);
+    });
+
+    it("skips the overlap when the trimmed tail plus the next paragraph is over the limit", () => {
+      const content = `${sentences}\n\n${words(6, "q")}`;
+      const chunks = chunkPage(page([{ title: "Impact", content }]), {
+        ...options,
+        maxOverlapTokens: 5,
+      });
+
+      // The tail "y1 y2 y3. z1 z2." (5) + q (6) = 11 > 10.
+      assert.deepEqual(contents(chunks), [sentences, words(6, "q")]);
+    });
+
+    it("has no overlap when the last word alone is over the cap", () => {
+      // "W" counts as 3 tokens, every other word as 1.
+      const countWithHeavyWord = (text: string) =>
+        text
+          .split(/\s+/)
+          .filter(Boolean)
+          .reduce((sum, word) => sum + (word === "W" ? 3 : 1), 0);
+      const content = `a1 a2 W\n\n${words(6, "q")}`; // 5 + 6 = 11 tokens
+
+      const chunks = chunkPage(page([{ title: "Impact", content }]), {
+        ...options,
+        countTokens: countWithHeavyWord,
+        maxOverlapTokens: 2,
+      });
+
+      // "W" + q would fit in 10, but "W" alone is over the cap of 2.
+      assert.deepEqual(contents(chunks), ["a1 a2 W", words(6, "q")]);
+    });
+  });
+
   describe("small sections", () => {
     it("joins a small section to its shorter neighbor", () => {
       const chunks = chunkPage(
@@ -462,9 +570,10 @@ describe("chunkPage", () => {
     assert.deepEqual(chunkPage(input, options), chunkPage(input, options));
   });
 
-  it("uses a limit of 500 and a small threshold of 100 in chunk-v1", () => {
+  it("uses a limit of 500, a small threshold of 100, and an overlap cap of 100 in chunk-v1", () => {
     assert.equal(CHUNKING.version, "chunk-v1");
     assert.equal(CHUNKING.maxTokens, 500);
     assert.equal(CHUNKING.minTokens, 100);
+    assert.equal(CHUNKING.maxOverlapTokens, 100);
   });
 });

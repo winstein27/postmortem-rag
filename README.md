@@ -57,7 +57,7 @@ flowchart LR
 | Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                  |
 | Embeddings: Voyage `voyage-4-large`, 1024 dimensions   | Best retrieval quality in the Voyage 4 series, and the corpus fits the free tier. 1024 stays under the 2000-dimension limit of a pgvector HNSW index.                     |
 | Pipeline versions in their own table                   | Each version records its embeddings model and dimensions, so the query API can embed questions with a compatible model. The worker registers its version at startup.      |
-| Chunks by section, split at paragraphs                 | A section is usually one topic of the report. Sections over 500 tokens split into whole paragraphs with one paragraph of overlap. See [Chunking](#chunking).              |
+| Chunks by section, split at paragraphs                 | A section is usually one topic of the report. Sections over 500 tokens split into whole paragraphs, with up to 100 tokens of overlap. See [Chunking](#chunking).          |
 
 ### Idempotency
 
@@ -74,7 +74,7 @@ The schema is in place (`migrations/`); the worker logic is not built yet:
 
 The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every version, with the reason for each rule, is recorded in [docs/pipeline-versions.md](docs/pipeline-versions.md):
 
-- One chunk per section. A section over 500 tokens of content is split into whole paragraphs, and each chunk starts with the last paragraph of the previous one when it fits. A paragraph over 500 tokens is broken at line breaks, then sentence ends, then spaces.
+- One chunk per section. A section over 500 tokens of content is split into whole paragraphs, and each chunk starts with up to 100 tokens from the end of the previous chunk (whole lines or sentences when possible) when it fits. A paragraph over 500 tokens is broken at line breaks, then sentence ends, then spaces.
 - A section under 100 tokens joins its shorter neighbor when the result fits in 500.
 - Each chunk has a prefix with the page title, the incident date, and the section title. The prefix is embedded with the content but stored apart from it (`chunks.embedding_prefix`), and the limits count the content only.
 - Tokens are counted with the tokenizer of the embeddings model.
@@ -199,7 +199,7 @@ The goal is to measure the system, not just demo it.
 - [x] Producer
 - [x] Worker: receive, download, extract, delete; failures reach the DLQ
 - [x] Schema and migrations: `documents` (unique URL, content hash, pipeline version, extracted text), `chunks`, and `pipeline_versions`
-- [x] Chunking (`chunk-v1`: by section, split at paragraphs over 500 tokens with one paragraph of overlap), with tests
+- [x] Chunking (`chunk-v1`: by section, split at paragraphs over 500 tokens with up to 100 tokens of overlap), with tests
 - [ ] Embeddings and idempotent replace of a document's chunks
 - [ ] Vector search and `POST /ask` with citations (first end-to-end path)
 - [ ] Grow `data/urls.txt` to 50+ postmortems
