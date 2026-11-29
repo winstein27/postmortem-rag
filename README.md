@@ -54,7 +54,7 @@ flowchart LR
 | Page download limited to allowed hosts (planned)       | The queue is a system boundary, so the worker must not fetch whatever URL a message carries.                                                                              |
 | SQS API locally via ElasticMQ                          | Same API as Amazon SQS with no account or token. Moving to real SQS only changes `SQS_ENDPOINT` and `SQS_QUEUE_URL`.                                                      |
 | Postgres + pgvector                                    | Vectors, full-text search, and metadata in one database, queried with SQL.                                                                                                |
-| Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                 |
+| Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                  |
 | Embeddings: Voyage `voyage-4-large`, 1024 dimensions   | Best retrieval quality in the Voyage 4 series, and the corpus fits the free tier. 1024 stays under the 2000-dimension limit of a pgvector HNSW index.                     |
 | Pipeline versions in their own table                   | Each version records its embeddings model and dimensions, so the query API can embed questions with a compatible model. The worker registers its version at startup.      |
 
@@ -85,6 +85,10 @@ The schema is in place (`migrations/0001_create_documents_and_chunks.sql`); the 
 ## Tech stack
 
 Node.js 26 and TypeScript (strict, ESM) · Amazon SQS API (AWS SDK v3) with [ElasticMQ](https://github.com/softwaremill/elasticmq) locally · PostgreSQL 18 with [pgvector](https://github.com/pgvector/pgvector) · Zod for configuration and message validation · [cheerio](https://cheerio.js.org/) for HTML extraction · Docker Compose · `node:test`.
+
+## How this project is built
+
+I build this project with an AI coding assistant (Claude Code). I own the design and the review: for the core pieces (the idempotent worker, chunking, retrieval, prompts, and the evaluation metrics) I write the contract, the design decision, and the test cases before any code is written, and I review every diff before it is committed. The golden set questions and the error analysis of the results are written by hand.
 
 ## Getting started
 

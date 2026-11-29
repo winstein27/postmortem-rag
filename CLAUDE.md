@@ -44,26 +44,24 @@ Before saying a task is done, run `npm run typecheck` and `npm run test:unit`, a
 
 ## Working agreement
 
-The rule: I write the core logic and the design decisions. You write the plumbing. When in doubt, ask which side a task is on.
+The rule: I own the design and the review; you write the code, including the core logic. I must be able to explain every line without you.
 
-**I write (do not implement unless I explicitly ask; review, explain, and suggest tests instead):**
+**Core pieces** (worker loop and failure handling; idempotency: content hash, pipeline version, transactional replace of chunks; chunking; provider interfaces; retrieval SQL: vector search, full-text search, RRF; prompts and citation parsing; evaluation metrics; the `ExtractedPage` type). For each one:
 
-- Worker loop: receive, parse, process, ack, and failure handling
-- Idempotency: content hash, pipeline version, transactional replace of chunks
-- Chunking (`src/ingest/chunk.ts`), with tests
-- Provider interfaces (`EmbeddingsProvider`, `LlmProvider`): the types only
-- Retrieval SQL: vector search, full-text search, RRF
-- Prompts and citation parsing
-- Evaluation metric functions (hit rate@5, MRR, citation validity, refusals) and the golden set questions
-- The `ExtractedPage` type (the extraction contract)
+1. I write a short spec first: the contract (types or function signatures), the design decision, and the test cases as a list. Do not start a core piece without it. If the spec is missing something or is ambiguous, ask instead of deciding.
+2. You write the tests from my list first, then the implementation.
+3. You explain the change in plain terms: what each part does, the edge cases, and every choice the spec did not make. Flag those choices explicitly; never hide them in the code.
+4. I review the diff before it is committed. When I ask, quiz me on the code instead of explaining it.
 
-**You may implement:**
+**I write by hand:** the golden set questions and their labels, and the error analysis of the evaluation results.
 
-- HTML extraction (`src/ingest/extract-page.ts`) with cheerio, against my `ExtractedPage` type, plus its tests
-- SQL migrations and a minimal migration runner (I review the schema before it is applied)
-- Provider adapters: the SDK calls behind my interfaces, batching, timeouts
+**You may implement without a spec:**
+
+- HTML extraction (`src/ingest/extract-page.ts`) with cheerio, against the `ExtractedPage` type, plus its tests
+- SQL migrations and the migration runner (I review the schema before it is applied)
+- Provider adapters: the SDK calls behind the interfaces, batching, timeouts
 - Fastify server scaffolding, route wiring, request/response validation
-- The eval runner around my metric functions: loading the golden set, running the queries, printing the table, writing the results file
+- The eval runner around the metric functions: loading the golden set, running the queries, printing the table, writing the results file
 - Logging (Pino), CI (GitHub Actions), lint and formatting, scripts, Docker and config
 - English polish of the README and comments
 
