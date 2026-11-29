@@ -48,14 +48,14 @@ The rule: I own the design and the review; you write the code, including the cor
 
 **Core pieces** (worker loop and failure handling; idempotency: content hash, pipeline version, transactional replace of chunks; chunking; provider interfaces; retrieval SQL: vector search, full-text search, RRF; prompts and citation parsing; evaluation metrics; the `ExtractedPage` type). For each one:
 
-1. I write a short spec first: the contract (types or function signatures), the design decision, and the test cases as a list. Do not start a core piece without it. If the spec is missing something or is ambiguous, ask instead of deciding.
-2. You write the tests from my list first, then the implementation.
-3. You explain the change in plain terms: what each part does, the edge cases, and every choice the spec did not make. Flag those choices explicitly; never hide them in the code.
+1. I give you the design decision, the reason, and the behaviors that matter (especially failure cases). Do not make a design decision I did not give you: ask, or propose it in the plan.
+2. You start in plan mode: read the code, then propose the contract (signatures and types), the steps, and the test list. Flag every choice I did not make. Wait for my OK.
+3. You write the tests first, then the implementation, following the approved plan.
 4. I review the diff before it is committed. When I ask, quiz me on the code instead of explaining it.
 
 **I write by hand:** the golden set questions and their labels, and the error analysis of the evaluation results.
 
-**You may implement without a spec:**
+**You may implement without a plan review** (still show a short plan for changes across more than one file):
 
 - HTML extraction (`src/ingest/extract-page.ts`) with cheerio, against the `ExtractedPage` type, plus its tests
 - SQL migrations and the migration runner (I review the schema before it is applied)

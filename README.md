@@ -88,7 +88,7 @@ Node.js 26 and TypeScript (strict, ESM) · Amazon SQS API (AWS SDK v3) with [Ela
 
 ## How this project is built
 
-I build this project with an AI coding assistant (Claude Code). I own the design and the review: for the core pieces (the idempotent worker, chunking, retrieval, prompts, and the evaluation metrics) I write the contract, the design decision, and the test cases before any code is written, and I review every diff before it is committed. The golden set questions and the error analysis of the results are written by hand.
+I build this project with an AI coding assistant (Claude Code). I own the design and the review: for the core pieces (the idempotent worker, chunking, retrieval, prompts, and the evaluation metrics) I make the design decisions and set the behaviors to test, approve the plan before any code is written, and review every diff before it is committed. The golden set questions and the error analysis of the results are written by hand.
 
 ## Getting started
 
