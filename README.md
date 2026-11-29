@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, acks it, backs off when the queue is unreachable, and stops gracefully on SIGINT or SIGTERM; it does not store anything yet. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Chunking, embeddings, retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, acks it, backs off when the queue is unreachable, and stops gracefully on SIGINT or SIGTERM; it does not store anything yet. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Chunking (`chunk-v1`) is built and tested but not wired into the worker yet; embeddings, retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -57,10 +57,11 @@ flowchart LR
 | Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                  |
 | Embeddings: Voyage `voyage-4-large`, 1024 dimensions   | Best retrieval quality in the Voyage 4 series, and the corpus fits the free tier. 1024 stays under the 2000-dimension limit of a pgvector HNSW index.                     |
 | Pipeline versions in their own table                   | Each version records its embeddings model and dimensions, so the query API can embed questions with a compatible model. The worker registers its version at startup.      |
+| Chunks by section, split at paragraphs                 | A section is usually one topic of the report. Sections over 500 tokens split into whole paragraphs with one paragraph of overlap. See [Chunking](#chunking).              |
 
 ### Idempotency
 
-The schema is in place (`migrations/0001_create_documents_and_chunks.sql`); the worker logic is not built yet:
+The schema is in place (`migrations/`); the worker logic is not built yet:
 
 - `documents` has one row per URL (unique), with the extracted title, dates, sections, and text, the content hash, and the pipeline version. `chunks` rows belong to a document.
 - The **content hash** is a SHA-256 of all the extracted data that is stored (title, dates, sections), not of the raw HTML, which changes with every blog deploy. A change in the extraction code that changes its output also changes the hash, so it reprocesses the document on its own.
@@ -68,6 +69,16 @@ The schema is in place (`migrations/0001_create_documents_and_chunks.sql`); the 
 - The **pipeline version** is a row in `pipeline_versions` and changes whenever the chunking rules or the embeddings model change. Without it, reprocessing after such a change would be skipped, because the page content is the same.
 - Same content hash and same pipeline version: the message is a no-op. Otherwise the worker deletes the document's chunks and inserts the new ones in a single transaction, so a changed page never leaves old chunks behind.
 - The unique URL makes two workers that receive the same message at the same time converge on one document instead of duplicating it.
+
+### Chunking
+
+The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every version, with the reason for each rule, is recorded in [docs/pipeline-versions.md](docs/pipeline-versions.md):
+
+- One chunk per section. A section over 500 tokens of content is split into whole paragraphs, and each chunk starts with the last paragraph of the previous one when it fits. A paragraph over 500 tokens is broken at line breaks, then sentence ends, then spaces.
+- A section under 100 tokens joins its shorter neighbor when the result fits in 500.
+- Each chunk has a prefix with the page title, the incident date, and the section title. The prefix is embedded with the content but stored apart from it (`chunks.embedding_prefix`), and the limits count the content only.
+- Tokens are counted with the tokenizer of the embeddings model.
+- Chunk content is the section text verbatim: splitting keeps the original whitespace, including the indentation of code.
 
 ### Known limitations
 
@@ -78,6 +89,8 @@ The schema is in place (`migrations/0001_create_documents_and_chunks.sql`); the 
 - **Extraction depends on the Cloudflare blog layout.** The article body is read from `.article-content`. If the layout changes, every page fails extraction and its message reaches the DLQ after 3 receives.
 - **The migration runner is minimal.** Each file runs inside the runner's transaction, so a file cannot contain its own `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`. Applied files are not checksummed, so editing one goes unnoticed, and a file numbered below one already applied is applied out of order without a warning.
 - **The incident date comes from the title only.** Posts whose title has no date, common among older postmortems, get no incident date.
+- **Sentence ends are found by punctuation.** A paragraph over 500 tokens is broken after `.`, `?`, or `!` followed by a space, so abbreviations such as "e.g." or "U.S." also count as sentence ends. The pieces are packed back together, so this only matters when such a break falls at a chunk boundary.
+- **A merged section keeps both titles only in `section_title`.** The content of the two sections is joined with a blank line, without the heading of the second one.
 - **Sections are flat.** `h2` and `h3` headings both start a section, so an `h3` section loses the title of the `h2` above it.
 - **Shutdown may outlast the stop timeout.** On SIGINT or SIGTERM the worker cancels a long poll or a backoff wait at once, but finishes the message in progress, which can take about 40 s. `docker stop` waits 10 s and ECS 30 s by default before a SIGKILL; a killed message is not lost, it comes back after the visibility timeout.
 - **Small corpus during development.** `data/urls.txt` holds a handful of URLs for now. With so few chunks, the top 5 almost always contains the right one, so the evaluation only becomes meaningful after the list grows to 50 or more postmortems.
@@ -134,7 +147,7 @@ npm run typecheck
 
 CI (GitHub Actions) runs the typecheck, unit tests, and build on every push and pull request, and the integration tests in a separate job against the same Docker Compose stack.
 
-Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, and that a date round-trips as the same `'YYYY-MM-DD'` string.
+Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, that a chunk requires its embedding prefix and a positive token count, and that a date round-trips as the same `'YYYY-MM-DD'` string. The chunking unit tests use a fake tokenizer that counts words, so every expected split can be checked by hand.
 
 ## Project layout
 
@@ -144,7 +157,8 @@ docker/
   elasticmq/elasticmq.conf   ingest queue and DLQ (redrive policy)
   postgres/init.sql          enables the vector extension
 data/urls.txt                postmortem URLs, one per line (texts are not committed)
-migrations/                  numbered SQL migrations: documents, chunks, pipeline_versions
+docs/pipeline-versions.md    chunking rules and embeddings model of each pipeline version
+migrations/                  numbered SQL migrations: documents, chunks, pipeline_versions; chunk prefix and token count
 src/
   config/env.ts              environment validation (Zod)
   queue/sqs-client.ts        SQS client: custom endpoint locally, AWS in production
@@ -155,6 +169,7 @@ src/
   ingest/fetch-page.ts       downloads a page with a timeout; rejects non-2xx and non-HTML
   ingest/extracted-page.ts   ExtractedPage type: title, incident and publish dates, sections, text
   ingest/extract-page.ts     extracts a Cloudflare blog post from HTML (cheerio)
+  ingest/chunk-page.ts       splits an extracted page into chunks (chunk-v1 rules)
   db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
   producer.ts                one message per URL in data/urls.txt
@@ -184,7 +199,7 @@ The goal is to measure the system, not just demo it.
 - [x] Producer
 - [x] Worker: receive, download, extract, delete; failures reach the DLQ
 - [x] Schema and migrations: `documents` (unique URL, content hash, pipeline version, extracted text), `chunks`, and `pipeline_versions`
-- [ ] Chunking (by section, ~500 tokens with overlap), with tests
+- [x] Chunking (`chunk-v1`: by section, split at paragraphs over 500 tokens with one paragraph of overlap), with tests
 - [ ] Embeddings and idempotent replace of a document's chunks
 - [ ] Vector search and `POST /ask` with citations (first end-to-end path)
 - [ ] Grow `data/urls.txt` to 50+ postmortems

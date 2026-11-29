@@ -7,7 +7,7 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 ## Architecture
 
 - **Producer** (`src/producer.ts`): reads `data/urls.txt` and sends one message per postmortem URL to the `postmortem-ingest` queue. Done.
-- **Worker** (`src/worker.ts`): receives one message, downloads the page, extracts title, date, sections, and text, stores the document, splits it into chunks, creates embeddings, replaces the document's chunks in Postgres (pgvector), and only then deletes the message. In progress: the loop (one message per receive, exponential backoff on receive errors, graceful shutdown on SIGINT/SIGTERM), download, extraction, and ack are done; nothing is stored yet.
+- **Worker** (`src/worker.ts`): receives one message, downloads the page, extracts title, date, sections, and text, stores the document, splits it into chunks, creates embeddings, replaces the document's chunks in Postgres (pgvector), and only then deletes the message. In progress: the loop (one message per receive, exponential backoff on receive errors, graceful shutdown on SIGINT/SIGTERM), download, extraction, and ack are done; chunking (`src/ingest/chunk-page.ts`) is done but not called yet; nothing is stored yet.
 - **DLQ**: messages that fail 3 times go to `postmortem-ingest-dlq`.
 - **Query API** (next): `POST /ask` with Fastify. Embeds the question, retrieves the top 5 chunks, asks the LLM to answer only from them with `[n]` citations, and returns the sources.
 - **Evaluation**: `npm run eval` runs the golden set and prints hit rate@5, MRR, valid citations, and correct refusals.
@@ -35,6 +35,7 @@ Before saying a task is done, run `npm run typecheck` and `npm run test:unit`, a
 - `pipeline_versions` table (id, embeddings model, dimensions, description); `documents.pipeline_version` references it. The worker registers its version at startup and fails if the stored model or dimensions differ. Versions are not seeded by migrations.
 - `content_hash`: SHA-256 of the stored extracted data (title, dates, sections), not the raw HTML. `updated_at` is set in the upsert, only when something changed.
 - Dates: `date` columns are written as `'YYYY-MM-DD'` strings (`date.toISOString().slice(0, 10)`), never as a `Date`, which `pg` sends in the local time zone; `src/db/pool.ts` reads them back as strings.
+- Chunking: the rules of each pipeline version are in `docs/pipeline-versions.md` (`CHUNKING` in `src/ingest/chunk-page.ts`). Changing a rule, a number, the tokenizer, or the embeddings model means a new version and a new entry there.
 - Idempotency: `documents` has one row per URL (unique) with the content hash, the pipeline version, and the extracted text; `chunks` belong to a document. Same hash and pipeline version is a no-op; otherwise the document's chunks are replaced in one transaction. The pipeline version changes with the chunking rules or the embeddings model.
 - The worker receives one message at a time (`maxMessages: 1`), because the 60 s visibility timeout is sized for one message (worst case about 40 s: download 10 s, one embeddings call 30 s).
 - `maxReceiveCount` 3 and long polling (20 s).
