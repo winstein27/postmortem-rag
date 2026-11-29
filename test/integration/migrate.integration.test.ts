@@ -152,8 +152,9 @@ describe("schema", () => {
     INSERT INTO documents (url, title, published_date, sections, content, content_hash, pipeline_version)
     VALUES ($1, 'Title', $2, '[]', 'text', 'hash', $3)
     RETURNING id`;
-  const insertChunk =
-    "INSERT INTO chunks (document_id, ordinal, content, embedding) VALUES ($1, $2, 'text', $3)";
+  const insertChunk = `
+    INSERT INTO chunks (document_id, ordinal, embedding_prefix, content, token_count, embedding)
+    VALUES ($1, $2, 'Title: Title', 'text', 1, $3)`;
   const vector1024 = pgvector.toSql(new Array(1024).fill(0.1));
 
   /** Migrated temp database, accessed through the application pool (pgvector and date parsers). */
@@ -223,6 +224,39 @@ describe("schema", () => {
       await assert.rejects(
         addDocument(client, "https://example.com/post"),
         /documents_url_key/,
+      );
+    });
+  });
+
+  it("rejects a chunk without an embedding prefix or a token count", async () => {
+    await withSchema(async (client) => {
+      const documentId = await addDocument(client, "https://example.com/post");
+      await assert.rejects(
+        client.query(
+          "INSERT INTO chunks (document_id, ordinal, content, token_count, embedding) VALUES ($1, 0, 'text', 1, $2)",
+          [documentId, vector1024],
+        ),
+        /null value in column "embedding_prefix"/,
+      );
+      await assert.rejects(
+        client.query(
+          "INSERT INTO chunks (document_id, ordinal, embedding_prefix, content, embedding) VALUES ($1, 0, 'Title: Title', 'text', $2)",
+          [documentId, vector1024],
+        ),
+        /null value in column "token_count"/,
+      );
+    });
+  });
+
+  it("rejects a chunk with a token count that is not positive", async () => {
+    await withSchema(async (client) => {
+      const documentId = await addDocument(client, "https://example.com/post");
+      await assert.rejects(
+        client.query(
+          "INSERT INTO chunks (document_id, ordinal, embedding_prefix, content, token_count, embedding) VALUES ($1, 0, 'Title: Title', 'text', 0, $2)",
+          [documentId, vector1024],
+        ),
+        /chunks_token_count_check/,
       );
     });
   });
