@@ -17,11 +17,7 @@ function describeMessage(message: Message, ingestMessage?: IngestMessage) {
   return ingestMessage ? `${id} (traceId ${ingestMessage.traceId})` : id;
 }
 
-export async function handler(
-  queue: Pick<SqsQueue<IngestMessage>, "ack">,
-  message: Message,
-  ingestMessage: IngestMessage,
-) {
+export async function handler(message: Message, ingestMessage: IngestMessage) {
   const name = describeMessage(message, ingestMessage);
   console.log(`Processing message ${name}.`);
 
@@ -30,16 +26,6 @@ export async function handler(
 
   const extractedPage = extractPage(page);
   console.log(`Message ${name}: page extracted.`);
-
-  try {
-    await queue.ack(message);
-  } catch (err) {
-    throw new Error(`Failed to remove message ${name} from queue.`, {
-      cause: err,
-    });
-  }
-
-  console.log(`Message ${name} removed from queue.`);
 }
 
 export async function getMessage(
@@ -95,13 +81,27 @@ export async function runWorker(
     let ingestMessage: IngestMessage | undefined;
     try {
       ingestMessage = queue.parse(message);
-      await handler(queue, message, ingestMessage);
+      await handler(message, ingestMessage);
     } catch (err) {
       console.error(
         `Error processing message ${describeMessage(message, ingestMessage)}:\n`,
         err,
       );
+      continue;
     }
+
+    // Deleted only after the handler succeeds. A failed delete is logged
+    // apart from processing errors: the work is done, but the message will
+    // come back after the visibility timeout.
+    const name = describeMessage(message, ingestMessage);
+    try {
+      await queue.ack(message);
+    } catch (err) {
+      console.error(`Failed to remove message ${name} from queue:\n`, err);
+      continue;
+    }
+
+    console.log(`Message ${name} removed from queue.`);
   }
 }
 

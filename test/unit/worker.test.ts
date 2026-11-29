@@ -46,10 +46,7 @@ const NOT_AN_ARTICLE_HTML = `<!doctype html><html><head>
  * the given messages and records every command and its send options, so a
  * test can check whether the message was deleted and what receive was given.
  */
-function fakeQueue(
-  messages: Message[] = [],
-  options: { failDelete?: boolean } = {},
-) {
+function fakeQueue(messages: Message[] = []) {
   const commands: object[] = [];
   const sendOptions: unknown[] = [];
   const client = {
@@ -58,9 +55,6 @@ function fakeQueue(
       sendOptions.push(opts);
       if (command instanceof ReceiveMessageCommand) {
         return { Messages: messages };
-      }
-      if (command instanceof DeleteMessageCommand && options.failDelete) {
-        throw new Error("Delete failed");
       }
       return {};
     },
@@ -83,13 +77,20 @@ type ReceiveStep = Message[] | Error | (() => Message[] | Error);
  * next step. When the steps run out, it aborts the controller and returns no
  * messages, so runWorker always stops.
  */
-function scriptedQueue(controller: AbortController, steps: ReceiveStep[]) {
+function scriptedQueue(
+  controller: AbortController,
+  steps: ReceiveStep[],
+  options: { failDelete?: boolean } = {},
+) {
   const commands: object[] = [];
   const receiveOptions: unknown[] = [];
   let next = 0;
   const client = {
     send: async (command: object, opts?: unknown) => {
       commands.push(command);
+      if (command instanceof DeleteMessageCommand && options.failDelete) {
+        throw new Error("Delete failed");
+      }
       if (!(command instanceof ReceiveMessageCommand)) {
         return {};
       }
@@ -228,6 +229,13 @@ function errorFor(messageId: string): unknown {
   )?.arguments[1];
 }
 
+/** The error object logged with "Failed to remove message <id>". */
+function ackErrorFor(messageId: string): unknown {
+  return logError.mock.calls.find((call) =>
+    String(call.arguments[0]).startsWith(`Failed to remove message ${messageId}`),
+  )?.arguments[1];
+}
+
 describe("worker getMessage", () => {
   it("receives one message at a time with the given signal and returns it", async () => {
     const received = message({ url: "https://blog.example.com/post" });
@@ -268,103 +276,43 @@ describe("worker getMessage", () => {
 
 describe("worker handler", () => {
   describe("fetch errors", () => {
-    it("rejects a non-2xx response and keeps the message", async () => {
+    it("rejects a non-2xx response", async () => {
       const body = ingestBody("/server-error");
-      const msg = message(body);
-      const fake = fakeQueue();
 
-      await assert.rejects(handler(fake.queue, msg, body), /HTTP: 500/);
+      await assert.rejects(handler(message(body), body), /HTTP: 500/);
 
-      assert.equal(fake.deletes().length, 0);
       assert.deepEqual(requests, ["/server-error"]);
     });
 
-    it("rejects a page that does not exist and keeps the message", async () => {
+    it("rejects a page that does not exist", async () => {
       const body = ingestBody("/missing");
-      const msg = message(body);
-      const fake = fakeQueue();
 
-      await assert.rejects(handler(fake.queue, msg, body), /HTTP: 404/);
-
-      assert.equal(fake.deletes().length, 0);
+      await assert.rejects(handler(message(body), body), /HTTP: 404/);
     });
   });
 
   describe("extraction errors", () => {
-    it("rejects a page that is not a blog post and keeps the message", async () => {
+    it("rejects a page that is not a blog post", async () => {
       const body = ingestBody("/not-an-article");
-      const msg = message(body);
-      const fake = fakeQueue();
 
-      await assert.rejects(handler(fake.queue, msg, body), /article-content/);
+      await assert.rejects(handler(message(body), body), /article-content/);
 
-      assert.equal(fake.deletes().length, 0);
       assert.deepEqual(requests, ["/not-an-article"]);
     });
   });
 
   describe("success", () => {
-    it("downloads and extracts the page, then deletes the message", async () => {
+    it("downloads and extracts the page", async () => {
       const body = ingestBody("/article");
-      const msg = message(body);
-      const fake = fakeQueue();
 
-      await handler(fake.queue, msg, body);
+      await handler(message(body), body);
 
       assert.deepEqual(requests, ["/article"]);
-      const deletes = fake.deletes();
-      assert.equal(deletes.length, 1);
-      assert.equal(deletes[0]?.input.ReceiptHandle, RECEIPT_HANDLE);
-      assert.equal(deletes[0]?.input.QueueUrl, QUEUE_URL);
       assert.ok(
-        logged(`Message message-1 (traceId ${body.traceId}) removed from queue.`),
+        logged(`Message message-1 (traceId ${body.traceId}): page extracted.`),
       );
     });
   });
-
-  describe("ack errors", () => {
-    it("wraps a failed delete with the message and trace IDs and does not report the message as removed", async () => {
-      const body = ingestBody("/article");
-      const msg = message(body);
-      const fake = fakeQueue([], { failDelete: true });
-
-      await assert.rejects(
-        handler(fake.queue, msg, body),
-        ackError(body.traceId, /Delete failed/),
-      );
-
-      assert.equal(fake.deletes().length, 1);
-      assert.equal(logged("removed from queue"), false);
-    });
-
-    it("wraps a missing receipt handle with the message and trace IDs and does not report the message as removed", async () => {
-      const body = ingestBody("/article");
-      const { ReceiptHandle: _, ...withoutHandle } = message(body);
-      const fake = fakeQueue();
-
-      await assert.rejects(
-        handler(fake.queue, withoutHandle, body),
-        ackError(body.traceId, /no receipt handle/),
-      );
-
-      assert.equal(fake.deletes().length, 0);
-      assert.equal(logged("removed from queue"), false);
-    });
-  });
-
-  /** Matches the handler's ack error: its message names the MessageId and trace ID, and the cause is the original error. */
-  function ackError(traceId: string, cause: RegExp) {
-    return (err: unknown) => {
-      assert.ok(err instanceof Error);
-      assert.equal(
-        err.message,
-        `Failed to remove message message-1 (traceId ${traceId}) from queue.`,
-      );
-      assert.ok(err.cause instanceof Error);
-      assert.match(err.cause.message, cause);
-      return true;
-    };
-  }
 });
 
 // If runWorker failed to stop, these tests would hang; the timeout turns that
@@ -459,6 +407,64 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       assert.ok(
         loggedError(`Error processing message failing (traceId ${body.traceId}):`),
       );
+      assert.equal(fake.deletes().length, 0);
+    });
+  });
+
+  describe("ack", () => {
+    it("deletes a processed message and logs it with the message and trace IDs", async () => {
+      const controller = new AbortController();
+      const body = ingestBody("/article");
+      const fake = scriptedQueue(controller, [[message(body)]]);
+      const { sleep } = fakeSleep();
+
+      await runWorker(fake.queue, { signal: controller.signal, sleep });
+
+      const deletes = fake.deletes();
+      assert.equal(deletes.length, 1);
+      assert.equal(deletes[0]?.input.ReceiptHandle, RECEIPT_HANDLE);
+      assert.equal(deletes[0]?.input.QueueUrl, QUEUE_URL);
+      assert.ok(
+        logged(`Message message-1 (traceId ${body.traceId}) removed from queue.`),
+      );
+    });
+
+    it("logs a failed delete with the message and trace IDs, does not report it as removed, and processes the next message", async () => {
+      const controller = new AbortController();
+      const body = ingestBody("/article");
+      const fake = scriptedQueue(
+        controller,
+        [[message(body, "first")], [message(ingestBody("/article"), "second")]],
+        { failDelete: true },
+      );
+      const { sleep, waits } = fakeSleep();
+
+      await runWorker(fake.queue, { signal: controller.signal, sleep });
+
+      assert.ok(
+        loggedError(`Failed to remove message first (traceId ${body.traceId}) from queue:`),
+      );
+      assert.match(String(ackErrorFor("first")), /Delete failed/);
+      assert.equal(loggedError("Error processing message"), false);
+      assert.equal(logged("removed from queue"), false);
+      assert.equal(fake.deletes().length, 2);
+      assert.deepEqual(waits, []);
+    });
+
+    it("logs a missing receipt handle with the message and trace IDs and does not report it as removed", async () => {
+      const controller = new AbortController();
+      const body = ingestBody("/article");
+      const { ReceiptHandle: _, ...withoutHandle } = message(body);
+      const fake = scriptedQueue(controller, [[withoutHandle]]);
+      const { sleep } = fakeSleep();
+
+      await runWorker(fake.queue, { signal: controller.signal, sleep });
+
+      assert.ok(
+        loggedError(`Failed to remove message message-1 (traceId ${body.traceId}) from queue:`),
+      );
+      assert.match(String(ackErrorFor("message-1")), /no receipt handle/);
+      assert.equal(logged("removed from queue"), false);
       assert.equal(fake.deletes().length, 0);
     });
   });
