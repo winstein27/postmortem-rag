@@ -221,6 +221,13 @@ function loggedError(text: string): boolean {
   );
 }
 
+/** The error object logged with "Error processing message <id>". */
+function errorFor(messageId: string): unknown {
+  return logError.mock.calls.find((call) =>
+    String(call.arguments[0]).startsWith(`Error processing message ${messageId}`),
+  )?.arguments[1];
+}
+
 describe("worker getMessage", () => {
   it("receives one message at a time with the given signal and returns it", async () => {
     const received = message({ url: "https://blog.example.com/post" });
@@ -260,44 +267,24 @@ describe("worker getMessage", () => {
 });
 
 describe("worker handler", () => {
-  describe("parse errors", () => {
-    it("rejects a body that is not JSON and keeps the message", async () => {
-      const msg = message("not json");
-      const fake = fakeQueue();
-
-      await assert.rejects(handler(fake.queue, msg), SyntaxError);
-
-      assert.equal(fake.deletes().length, 0);
-      assert.deepEqual(requests, []);
-    });
-
-    it("rejects a body that does not match the schema and keeps the message", async () => {
-      const msg = message({ url: "ftp://example.com/post" });
-      const fake = fakeQueue();
-
-      await assert.rejects(handler(fake.queue, msg), { name: "ZodError" });
-
-      assert.equal(fake.deletes().length, 0);
-      assert.deepEqual(requests, []);
-    });
-  });
-
   describe("fetch errors", () => {
     it("rejects a non-2xx response and keeps the message", async () => {
-      const msg = message(ingestBody("/server-error"));
+      const body = ingestBody("/server-error");
+      const msg = message(body);
       const fake = fakeQueue();
 
-      await assert.rejects(handler(fake.queue, msg), /HTTP: 500/);
+      await assert.rejects(handler(fake.queue, msg, body), /HTTP: 500/);
 
       assert.equal(fake.deletes().length, 0);
       assert.deepEqual(requests, ["/server-error"]);
     });
 
     it("rejects a page that does not exist and keeps the message", async () => {
-      const msg = message(ingestBody("/missing"));
+      const body = ingestBody("/missing");
+      const msg = message(body);
       const fake = fakeQueue();
 
-      await assert.rejects(handler(fake.queue, msg), /HTTP: 404/);
+      await assert.rejects(handler(fake.queue, msg, body), /HTTP: 404/);
 
       assert.equal(fake.deletes().length, 0);
     });
@@ -305,10 +292,11 @@ describe("worker handler", () => {
 
   describe("extraction errors", () => {
     it("rejects a page that is not a blog post and keeps the message", async () => {
-      const msg = message(ingestBody("/not-an-article"));
+      const body = ingestBody("/not-an-article");
+      const msg = message(body);
       const fake = fakeQueue();
 
-      await assert.rejects(handler(fake.queue, msg), /article-content/);
+      await assert.rejects(handler(fake.queue, msg, body), /article-content/);
 
       assert.equal(fake.deletes().length, 0);
       assert.deepEqual(requests, ["/not-an-article"]);
@@ -317,28 +305,31 @@ describe("worker handler", () => {
 
   describe("success", () => {
     it("downloads and extracts the page, then deletes the message", async () => {
-      const msg = message(ingestBody("/article"));
+      const body = ingestBody("/article");
+      const msg = message(body);
       const fake = fakeQueue();
 
-      await handler(fake.queue, msg);
+      await handler(fake.queue, msg, body);
 
       assert.deepEqual(requests, ["/article"]);
       const deletes = fake.deletes();
       assert.equal(deletes.length, 1);
       assert.equal(deletes[0]?.input.ReceiptHandle, RECEIPT_HANDLE);
       assert.equal(deletes[0]?.input.QueueUrl, QUEUE_URL);
-      assert.ok(logged("removed from queue"));
+      assert.ok(
+        logged(`Message message-1 (traceId ${body.traceId}) removed from queue.`),
+      );
     });
   });
 
   describe("ack errors", () => {
-    it("wraps a failed delete with the trace ID and does not report the message as removed", async () => {
+    it("wraps a failed delete with the message and trace IDs and does not report the message as removed", async () => {
       const body = ingestBody("/article");
       const msg = message(body);
       const fake = fakeQueue([], { failDelete: true });
 
       await assert.rejects(
-        handler(fake.queue, msg),
+        handler(fake.queue, msg, body),
         ackError(body.traceId, /Delete failed/),
       );
 
@@ -346,13 +337,13 @@ describe("worker handler", () => {
       assert.equal(logged("removed from queue"), false);
     });
 
-    it("wraps a missing receipt handle with the trace ID and does not report the message as removed", async () => {
+    it("wraps a missing receipt handle with the message and trace IDs and does not report the message as removed", async () => {
       const body = ingestBody("/article");
       const { ReceiptHandle: _, ...withoutHandle } = message(body);
       const fake = fakeQueue();
 
       await assert.rejects(
-        handler(fake.queue, withoutHandle),
+        handler(fake.queue, withoutHandle, body),
         ackError(body.traceId, /no receipt handle/),
       );
 
@@ -361,13 +352,13 @@ describe("worker handler", () => {
     });
   });
 
-  /** Matches the handler's ack error: its message names the trace ID, and the cause is the original error. */
+  /** Matches the handler's ack error: its message names the MessageId and trace ID, and the cause is the original error. */
   function ackError(traceId: string, cause: RegExp) {
     return (err: unknown) => {
       assert.ok(err instanceof Error);
       assert.equal(
         err.message,
-        `Failed to remove message ${traceId} from queue.`,
+        `Failed to remove message message-1 (traceId ${traceId}) from queue.`,
       );
       assert.ok(err.cause instanceof Error);
       assert.match(err.cause.message, cause);
@@ -425,9 +416,50 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
         fake.deletes().map((command) => command.input.ReceiptHandle),
         ["receipt-good"],
       );
-      assert.ok(loggedError("Error processing message"));
+      assert.ok(loggedError("Error processing message bad:"));
       // A failed message is not a queue failure, so there is no backoff.
       assert.deepEqual(waits, []);
+    });
+
+    it("logs only the MessageId when the body is not JSON, without fetching", async () => {
+      const controller = new AbortController();
+      const fake = scriptedQueue(controller, [[message("not json", "bad")]]);
+      const { sleep } = fakeSleep();
+
+      await runWorker(fake.queue, { signal: controller.signal, sleep });
+
+      assert.ok(loggedError("Error processing message bad:"));
+      assert.equal(errorFor("bad") instanceof SyntaxError, true);
+      assert.equal(fake.deletes().length, 0);
+      assert.deepEqual(requests, []);
+    });
+
+    it("logs only the MessageId when the body does not match the schema, without fetching", async () => {
+      const controller = new AbortController();
+      const bad = message({ url: "ftp://example.com/post" }, "bad");
+      const fake = scriptedQueue(controller, [[bad]]);
+      const { sleep } = fakeSleep();
+
+      await runWorker(fake.queue, { signal: controller.signal, sleep });
+
+      assert.ok(loggedError("Error processing message bad:"));
+      assert.equal((errorFor("bad") as Error).name, "ZodError");
+      assert.equal(fake.deletes().length, 0);
+      assert.deepEqual(requests, []);
+    });
+
+    it("logs the MessageId and trace ID when processing fails after parsing", async () => {
+      const controller = new AbortController();
+      const body = ingestBody("/server-error");
+      const fake = scriptedQueue(controller, [[message(body, "failing")]]);
+      const { sleep } = fakeSleep();
+
+      await runWorker(fake.queue, { signal: controller.signal, sleep });
+
+      assert.ok(
+        loggedError(`Error processing message failing (traceId ${body.traceId}):`),
+      );
+      assert.equal(fake.deletes().length, 0);
     });
   });
 

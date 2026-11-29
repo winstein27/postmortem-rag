@@ -11,29 +11,35 @@ import {
 import { sqsClient } from "./queue/sqs-client.js";
 import { SqsQueue } from "./queue/sqs-queue.js";
 
+/** Names a message in logs: its SQS MessageId, plus its traceId once the body is parsed. */
+function describeMessage(message: Message, ingestMessage?: IngestMessage) {
+  const id = message.MessageId ?? "(no id)";
+  return ingestMessage ? `${id} (traceId ${ingestMessage.traceId})` : id;
+}
+
 export async function handler(
-  queue: Pick<SqsQueue<IngestMessage>, "parse" | "ack">,
+  queue: Pick<SqsQueue<IngestMessage>, "ack">,
   message: Message,
+  ingestMessage: IngestMessage,
 ) {
-  const ingestMessage = queue.parse(message);
-  console.log(`Processing message ${ingestMessage.traceId}.`);
+  const name = describeMessage(message, ingestMessage);
+  console.log(`Processing message ${name}.`);
 
   const page = await fetchPage(ingestMessage.url);
-  console.log(`Page ${ingestMessage.traceId} downloaded.`);
+  console.log(`Message ${name}: page downloaded.`);
 
   const extractedPage = extractPage(page);
-  console.log(`Page ${ingestMessage.traceId} extracted.`);
+  console.log(`Message ${name}: page extracted.`);
 
   try {
     await queue.ack(message);
   } catch (err) {
-    throw new Error(
-      `Failed to remove message ${ingestMessage.traceId} from queue.`,
-      { cause: err },
-    );
+    throw new Error(`Failed to remove message ${name} from queue.`, {
+      cause: err,
+    });
   }
 
-  console.log(`Message ${ingestMessage.traceId} removed from queue.`);
+  console.log(`Message ${name} removed from queue.`);
 }
 
 export async function getMessage(
@@ -84,10 +90,17 @@ export async function runWorker(
       continue;
     }
 
+    // Parsed here, not in the handler, so the error log can name the traceId
+    // when the body was valid.
+    let ingestMessage: IngestMessage | undefined;
     try {
-      await handler(queue, message);
+      ingestMessage = queue.parse(message);
+      await handler(queue, message, ingestMessage);
     } catch (err) {
-      console.error(`Error processing message:\n`, err);
+      console.error(
+        `Error processing message ${describeMessage(message, ingestMessage)}:\n`,
+        err,
+      );
     }
   }
 }
