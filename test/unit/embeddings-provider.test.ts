@@ -13,9 +13,30 @@ describe("embedTexts", () => {
   it("returns one vector per text, in input order", async () => {
     const provider = new FakeEmbeddingsProvider({ dimensions: 4 });
 
-    const vectors = await embedTexts(provider, ["alpha", "beta"], "document");
+    const { vectors } = await embedTexts(
+      provider,
+      ["alpha", "beta"],
+      "document",
+    );
 
     assert.deepEqual(vectors, [fakeVector("alpha", 4), fakeVector("beta", 4)]);
+  });
+
+  it("returns the input tokens the provider reports", async () => {
+    const provider = new FakeEmbeddingsProvider();
+    provider.inputTokens = 42;
+
+    const { inputTokens } = await embedTexts(provider, ["a"], "document");
+
+    assert.equal(inputTokens, 42);
+  });
+
+  it("keeps the input tokens undefined when the provider does not report them", async () => {
+    const provider = new FakeEmbeddingsProvider();
+
+    const { inputTokens } = await embedTexts(provider, ["a"], "document");
+
+    assert.equal(inputTokens, undefined);
   });
 
   it("passes the texts and the purpose to the provider unchanged", async () => {
@@ -28,12 +49,12 @@ describe("embedTexts", () => {
     ]);
   });
 
-  it("returns an empty list without calling the provider", async () => {
+  it("returns no vectors and 0 tokens for an empty list, without calling the provider", async () => {
     const provider = new FakeEmbeddingsProvider();
 
-    const vectors = await embedTexts(provider, [], "document");
+    const embeddings = await embedTexts(provider, [], "document");
 
-    assert.deepEqual(vectors, []);
+    assert.deepEqual(embeddings, { vectors: [], inputTokens: 0 });
     assert.equal(provider.calls.length, 0);
   });
 
@@ -111,10 +132,9 @@ describe("FakeEmbeddingsProvider", () => {
   it("gives the same vector for the same text and different vectors otherwise", async () => {
     const provider = new FakeEmbeddingsProvider({ dimensions: 8 });
 
-    const [first, again, other] = await provider.embed(
-      ["same", "same", "different"],
-      "document",
-    );
+    const {
+      vectors: [first, again, other],
+    } = await provider.embed(["same", "same", "different"], "document");
 
     assert.deepEqual(first, again);
     assert.notDeepEqual(first, other);
@@ -123,7 +143,9 @@ describe("FakeEmbeddingsProvider", () => {
   it("returns vectors of the configured dimensions, beyond one hash", async () => {
     const provider = new FakeEmbeddingsProvider({ dimensions: 1024 });
 
-    const [vector] = await provider.embed(["text"], "document");
+    const {
+      vectors: [vector],
+    } = await provider.embed(["text"], "document");
 
     assert.equal(vector?.length, 1024);
   });
