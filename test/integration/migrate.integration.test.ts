@@ -156,8 +156,8 @@ describe("migrate", () => {
 
 describe("schema", () => {
   const insertDocument = `
-    INSERT INTO documents (url, title, published_date, sections, content, content_hash, pipeline_version)
-    VALUES ($1, 'Title', $2, '[]', 'text', 'hash', $3)
+    INSERT INTO documents (url, title, published_date, sections, content, content_hash, pipeline_version, estimated_input_tokens)
+    VALUES ($1, 'Title', $2, '[]', 'text', 'hash', $3, 1)
     RETURNING id`;
   const insertChunk = `
     INSERT INTO chunks (document_id, ordinal, embedding_prefix, content, token_count, embedding)
@@ -270,6 +270,44 @@ describe("schema", () => {
           [documentId, vector1024],
         ),
         /chunks_token_count_check/,
+      );
+    });
+  });
+
+  it("requires the estimated input tokens and allows null billed input tokens", async () => {
+    await withSchema(async (client) => {
+      await assert.rejects(
+        client.query(
+          "INSERT INTO documents (url, title, published_date, sections, content, content_hash, pipeline_version) VALUES ('https://example.com/post', 'Title', '2025-01-01', '[]', 'text', 'hash', 'test-v1')",
+        ),
+        /null value in column "estimated_input_tokens"/,
+      );
+
+      const documentId = await addDocument(client, "https://example.com/post");
+      const { rows } = await client.query<{ embedding_input_tokens: unknown }>(
+        "SELECT embedding_input_tokens FROM documents WHERE id = $1",
+        [documentId],
+      );
+      assert.equal(rows[0]?.embedding_input_tokens, null);
+    });
+  });
+
+  it("rejects negative input token counts", async () => {
+    await withSchema(async (client) => {
+      const documentId = await addDocument(client, "https://example.com/post");
+      await assert.rejects(
+        client.query(
+          "UPDATE documents SET estimated_input_tokens = -1 WHERE id = $1",
+          [documentId],
+        ),
+        /documents_estimated_input_tokens_check/,
+      );
+      await assert.rejects(
+        client.query(
+          "UPDATE documents SET embedding_input_tokens = -1 WHERE id = $1",
+          [documentId],
+        ),
+        /documents_embedding_input_tokens_check/,
       );
     });
   });
