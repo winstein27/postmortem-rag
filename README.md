@@ -77,7 +77,7 @@ The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every ve
 - One chunk per section. A section over 500 tokens of content is split into whole paragraphs, and each chunk starts with up to 100 tokens from the end of the previous chunk (whole lines or sentences when possible) when it fits. A paragraph over 500 tokens is broken at line breaks, then sentence ends, then spaces.
 - A section under 100 tokens joins its shorter neighbor when the result fits in 500.
 - Each chunk has a prefix with the page title, the incident date, and the section title. The prefix is embedded with the content but stored apart from it (`chunks.embedding_prefix`), and the limits count the content only.
-- Tokens are counted with the tokenizer of the embeddings model.
+- Tokens are estimated as characters / 4 (`src/ingest/estimate-tokens.ts`), not counted with the model's tokenizer: chunk sizes are a retrieval choice, not an API limit, so an estimate is enough. Dense text (IP addresses, hashes, code) has more real tokens than the estimate.
 - Chunk content is the section text verbatim: splitting keeps the original whitespace, including the indentation of code.
 
 ### Known limitations
@@ -172,6 +172,7 @@ src/
   ingest/extracted-page.ts   ExtractedPage type: title, incident and publish dates, sections, text
   ingest/extract-page.ts     extracts a Cloudflare blog post from HTML (cheerio)
   ingest/chunk-page.ts       splits an extracted page into chunks (chunk-v1 rules)
+  ingest/estimate-tokens.ts  estimates tokens as characters / 4
   embeddings/embeddings-provider.ts  provider interface; embedTexts checks vector count and dimensions
   db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock

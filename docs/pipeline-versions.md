@@ -9,9 +9,9 @@ Each entry records the rules, the reason for each one, and what changed since th
 - **Id:** `chunk-v1+voyage-4-large@1024` (the full id is registered by the worker once embeddings are in place)
 - **Date:** 2026-11-29
 - **Code:** `src/ingest/chunk-page.ts` (`CHUNKING`)
-- **Tokenizer:** Voyage `voyage-4-large`, the same model as the embeddings, so a "token" means what the model sees
+- **Tokenizer:** none; tokens are estimated as `ceil(characters / 4)` (`src/ingest/estimate-tokens.ts`). The limits are a retrieval choice, not an API limit (Voyage accepts 32K tokens per text), so an estimate is enough. The only tokenizer available in TypeScript is the `voyageai` SDK's, which needs `@huggingface/transformers`, downloads the tokenizer at run time, and is asynchronous. Each document stores its estimated and billed input tokens, so the error of the estimate can be measured on the real corpus
 - **Embeddings:** Voyage `voyage-4-large`, 1024 dimensions
-- **Changes:** first version. On 2026-11-29, before any chunk was stored, the overlap was capped at 100 tokens: it had been the whole last paragraph, up to 500 tokens, which made neighboring chunks nearly identical.
+- **Changes:** first version. On 2026-11-29, before any chunk was stored, the overlap was capped at 100 tokens: it had been the whole last paragraph, up to 500 tokens, which made neighboring chunks nearly identical. On 2026-12-06, also before any chunk was stored, the Voyage tokenizer was replaced by the characters / 4 estimate.
 
 ### Rules
 

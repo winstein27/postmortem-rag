@@ -15,7 +15,7 @@ export interface Chunk {
 }
 
 export interface ChunkOptions {
-  /** Counts tokens with the embeddings model's tokenizer. */
+  /** Counts tokens; chunk-v1 uses `estimateTokens` (characters / 4). */
   countTokens: (text: string) => number;
   /** Most tokens of content in a chunk, unless a single word is larger. */
   maxTokens: number;
@@ -41,8 +41,8 @@ export const CHUNKING = {
     "from the end of the previous chunk's last paragraph (whole lines, else whole " +
     "sentences, else words) when it fits. A paragraph over 500 is broken at line breaks, " +
     "then sentence ends, then spaces. Limits count content tokens only. Each chunk has a " +
-    "prefix with the page title, incident date, and section title. Tokens are counted " +
-    "with the tokenizer of the embeddings model.",
+    "prefix with the page title, incident date, and section title. Tokens are estimated " +
+    "as characters / 4, rounded up.",
 } as const;
 
 /** The text sent to the embeddings model. */
