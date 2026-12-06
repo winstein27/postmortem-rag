@@ -199,10 +199,7 @@ function renderPre(pre: Selection): string {
 }
 
 /** One line per row, cells separated by " | ". */
-function renderTable(
-  $: cheerio.CheerioAPI,
-  table: Selection,
-): string {
+function renderTable($: cheerio.CheerioAPI, table: Selection): string {
   return table
     .find("tr")
     .map((_, row) =>

@@ -60,7 +60,11 @@ describe("chunkPage", () => {
       );
 
       assert.deepEqual(
-        chunks.map((chunk) => [chunk.ordinal, chunk.sectionTitle, chunk.content]),
+        chunks.map((chunk) => [
+          chunk.ordinal,
+          chunk.sectionTitle,
+          chunk.content,
+        ]),
         [
           [0, "Introduction", words(5, "a")],
           [1, "Impact", words(6, "b")],
@@ -121,7 +125,10 @@ describe("chunkPage", () => {
         }),
         options,
       );
-      assert.equal(chunk?.embeddingPrefix, "Title: Synthetic outage\nSection: Impact");
+      assert.equal(
+        chunk?.embeddingPrefix,
+        "Title: Synthetic outage\nSection: Impact",
+      );
     });
 
     it("leaves out the section line and sets sectionTitle to null when the section has no title", () => {
@@ -157,7 +164,12 @@ describe("chunkPage", () => {
 
   describe("sections over the limit", () => {
     // Four paragraphs of 4 tokens: 16 tokens in all, over the limit of 10.
-    const paragraphs = [words(4, "a"), words(4, "b"), words(4, "c"), words(4, "d")];
+    const paragraphs = [
+      words(4, "a"),
+      words(4, "b"),
+      words(4, "c"),
+      words(4, "d"),
+    ];
 
     it("splits at paragraph boundaries and repeats the last paragraph of each chunk at the start of the next", () => {
       const chunks = chunkPage(
@@ -177,7 +189,9 @@ describe("chunkPage", () => {
     });
 
     it("skips the overlap when it would push the chunk over the limit", () => {
-      const content = [words(4, "a"), words(5, "b"), words(7, "c")].join("\n\n");
+      const content = [words(4, "a"), words(5, "b"), words(7, "c")].join(
+        "\n\n",
+      );
       const chunks = chunkPage(page([{ title: "Impact", content }]), options);
 
       // b (5) + c (7) = 12 > 10, so the chunk with c does not start with b.
@@ -205,7 +219,11 @@ describe("chunkPage", () => {
     });
 
     it("breaks a paragraph over the limit at line breaks before sentences", () => {
-      const lines = [`${words(3, "a")}. ${words(3, "b")}`, words(6, "c"), words(4, "d")];
+      const lines = [
+        `${words(3, "a")}. ${words(3, "b")}`,
+        words(6, "c"),
+        words(4, "d"),
+      ];
       const chunks = chunkPage(
         page([{ title: "Config", content: lines.join("\n") }]),
         options,
@@ -237,7 +255,9 @@ describe("chunkPage", () => {
       const content = [words(3, "a"), words(12, "b")].join("\n\n");
       const chunks = chunkPage(page([{ title: "Impact", content }]), options);
 
-      const seen = new Set(chunks.flatMap((chunk) => chunk.content.split(/\s+/)));
+      const seen = new Set(
+        chunks.flatMap((chunk) => chunk.content.split(/\s+/)),
+      );
       for (const word of content.split(/\s+/)) {
         assert.ok(seen.has(word), `missing ${word}`);
       }
@@ -322,7 +342,9 @@ describe("chunkPage", () => {
     const sentences = "x1 x2. y1 y2 y3. z1 z2.";
 
     it("repeats a last paragraph within the cap whole", () => {
-      const content = [words(3, "a"), words(4, "b"), words(5, "c")].join("\n\n");
+      const content = [words(3, "a"), words(4, "b"), words(5, "c")].join(
+        "\n\n",
+      );
       const chunks = chunkPage(page([{ title: "Impact", content }]), {
         ...options,
         maxOverlapTokens: 4,
@@ -379,10 +401,13 @@ describe("chunkPage", () => {
     it("caps the overlap of a piece of a broken paragraph too", () => {
       // One paragraph of 12 tokens, broken into three sentences of 4.
       const paragraph = "x1 x2 x3 x4. y1 y2 y3 y4. z1 z2 z3 z4.";
-      const chunks = chunkPage(page([{ title: "Impact", content: paragraph }]), {
-        ...options,
-        maxOverlapTokens: 2,
-      });
+      const chunks = chunkPage(
+        page([{ title: "Impact", content: paragraph }]),
+        {
+          ...options,
+          maxOverlapTokens: 2,
+        },
+      );
 
       assert.deepEqual(contents(chunks), [
         "x1 x2 x3 x4. y1 y2 y3 y4.",
@@ -544,7 +569,10 @@ describe("chunkPage", () => {
         options,
       );
       assert.deepEqual(
-        chunks.map((chunk) => [chunk.sectionTitle, chunk.embeddingPrefix.includes("Section:")]),
+        chunks.map((chunk) => [
+          chunk.sectionTitle,
+          chunk.embeddingPrefix.includes("Section:"),
+        ]),
         [
           ["B", true],
           [null, false],
@@ -564,7 +592,10 @@ describe("chunkPage", () => {
   it("gives the same output for the same input", () => {
     const input = page([
       { title: "A", content: words(2, "a") },
-      { title: "B", content: [words(4, "b"), words(4, "c"), words(4, "d")].join("\n\n") },
+      {
+        title: "B",
+        content: [words(4, "b"), words(4, "c"), words(4, "d")].join("\n\n"),
+      },
       { title: "C", content: words(15, "e") },
     ]);
     assert.deepEqual(chunkPage(input, options), chunkPage(input, options));

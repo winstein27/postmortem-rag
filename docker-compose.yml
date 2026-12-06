@@ -30,7 +30,11 @@ services:
       - ./docker/elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
     healthcheck:
       # Healthy once the SQS API answers, so `docker compose up --wait` waits for it
-      test: ["CMD-SHELL", "wget -q -O /dev/null 'http://localhost:9324/?Action=ListQueues'"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null 'http://localhost:9324/?Action=ListQueues'",
+        ]
       interval: 2s
       timeout: 5s
       retries: 15

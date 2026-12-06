@@ -99,7 +99,10 @@ describe("extract page", () => {
       const jsonLd = `{"@graph":[{"@type":"BlogPosting","headline":"Graph post","datePublished":"2025-05-01T00:00:00.000Z"}]}`;
       const result = extractPage(page({ jsonLd }));
       assert.equal(result.title, "Graph post");
-      assert.deepEqual(result.publishDate, new Date("2025-05-01T00:00:00.000Z"));
+      assert.deepEqual(
+        result.publishDate,
+        new Date("2025-05-01T00:00:00.000Z"),
+      );
     });
 
     it("falls back to article:published_time", () => {
@@ -164,7 +167,10 @@ describe("extract page", () => {
     });
 
     it("is undefined when the title has no date", () => {
-      assert.equal(parseIncidentDate("Details of the outage on 1.1.1.1"), undefined);
+      assert.equal(
+        parseIncidentDate("Details of the outage on 1.1.1.1"),
+        undefined,
+      );
     });
 
     it("rejects impossible dates", () => {
@@ -185,8 +191,7 @@ describe("extract page", () => {
       const [intro] = extractPage(page()).sections;
       assert.deepEqual(intro, {
         title: "Introduction",
-        content:
-          "Intro paragraph one.\n\nIntro with a link and a line break.",
+        content: "Intro paragraph one.\n\nIntro with a link and a line break.",
       });
     });
 

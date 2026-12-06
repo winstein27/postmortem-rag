@@ -1,5 +1,8 @@
 // Shows the queues and their message counts (works on local ElasticMQ and AWS SQS)
-import { GetQueueAttributesCommand, ListQueuesCommand } from "@aws-sdk/client-sqs";
+import {
+  GetQueueAttributesCommand,
+  ListQueuesCommand,
+} from "@aws-sdk/client-sqs";
 import { sqsClient } from "../src/queue/sqs-client.js";
 
 const { QueueUrls = [] } = await sqsClient.send(new ListQueuesCommand({}));

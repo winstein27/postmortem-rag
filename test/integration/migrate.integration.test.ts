@@ -94,11 +94,15 @@ describe("migrate", () => {
     await withMigrationFiles(
       {
         "0001_ok.sql": "CREATE TABLE a (id int);",
-        "0002_broken.sql": "CREATE TABLE b (id int); SELECT * FROM missing_table;",
+        "0002_broken.sql":
+          "CREATE TABLE b (id int); SELECT * FROM missing_table;",
       },
       async (dir) => {
         await withTempDatabase(async (pool) => {
-          await assert.rejects(migrate(pool, dir), /Migration 0002_broken failed/);
+          await assert.rejects(
+            migrate(pool, dir),
+            /Migration 0002_broken failed/,
+          );
 
           assert.deepEqual(await tableNames(pool), ["a", "schema_migrations"]);
           assert.deepEqual(await recordedVersions(pool), ["0001_ok"]);
@@ -139,10 +143,10 @@ describe("migrate", () => {
       const expected = await recordedVersions(pool);
       assert.ok(expected.length > 0);
       // One runner applies everything; the other waits for the lock and finds nothing pending
-      assert.deepEqual([first, second].sort((a, b) => a.length - b.length), [
-        [],
-        expected,
-      ]);
+      assert.deepEqual(
+        [first, second].sort((a, b) => a.length - b.length),
+        [[], expected],
+      );
     });
   });
 });
@@ -158,9 +162,7 @@ describe("schema", () => {
   const vector1024 = pgvector.toSql(new Array(1024).fill(0.1));
 
   /** Migrated temp database, accessed through the application pool (pgvector and date parsers). */
-  async function withSchema(
-    fn: (client: pg.PoolClient) => Promise<void>,
-  ) {
+  async function withSchema(fn: (client: pg.PoolClient) => Promise<void>) {
     await withTempDatabase(async (pool, url) => {
       await migrate(pool, migrationsDir);
       await pool.query(
@@ -203,7 +205,11 @@ describe("schema", () => {
     await withSchema(async (client) => {
       const documentId = await addDocument(client, "https://example.com/post");
       await assert.rejects(
-        client.query(insertChunk, [documentId, 0, pgvector.toSql([0.1, 0.2, 0.3])]),
+        client.query(insertChunk, [
+          documentId,
+          0,
+          pgvector.toSql([0.1, 0.2, 0.3]),
+        ]),
         /expected 1024 dimensions/,
       );
     });
@@ -212,7 +218,11 @@ describe("schema", () => {
   it("rejects a document whose pipeline version is not registered", async () => {
     await withSchema(async (client) => {
       await assert.rejects(
-        client.query(insertDocument, ["https://example.com/post", "2025-01-01", "unknown"]),
+        client.query(insertDocument, [
+          "https://example.com/post",
+          "2025-01-01",
+          "unknown",
+        ]),
         /violates foreign key constraint/,
       );
     });

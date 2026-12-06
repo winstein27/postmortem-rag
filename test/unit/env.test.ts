@@ -30,7 +30,9 @@ describe("parseEnv", () => {
   });
 
   it("rejects an invalid SQS_QUEUE_URL", () => {
-    assert.throws(() => parseEnv({ ...base, SQS_QUEUE_URL: "postmortem-ingest" }));
+    assert.throws(() =>
+      parseEnv({ ...base, SQS_QUEUE_URL: "postmortem-ingest" }),
+    );
   });
 
   it("requires DATABASE_URL and SQS_QUEUE_URL", () => {

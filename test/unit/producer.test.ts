@@ -36,7 +36,8 @@ describe("producer", () => {
   });
 
   it("returns the published and invalid counts", async () => {
-    const textFile = "https://a.com\nhttps://invalid\nhttps://b.com\nnot a url\n";
+    const textFile =
+      "https://a.com\nhttps://invalid\nhttps://b.com\nnot a url\n";
 
     const result = await produce(publisher, textFile);
 

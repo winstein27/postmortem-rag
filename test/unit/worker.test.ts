@@ -225,14 +225,18 @@ function loggedError(text: string): boolean {
 /** The error object logged with "Error processing message <id>". */
 function errorFor(messageId: string): unknown {
   return logError.mock.calls.find((call) =>
-    String(call.arguments[0]).startsWith(`Error processing message ${messageId}`),
+    String(call.arguments[0]).startsWith(
+      `Error processing message ${messageId}`,
+    ),
   )?.arguments[1];
 }
 
 /** The error object logged with "Failed to remove message <id>". */
 function ackErrorFor(messageId: string): unknown {
   return logError.mock.calls.find((call) =>
-    String(call.arguments[0]).startsWith(`Failed to remove message ${messageId}`),
+    String(call.arguments[0]).startsWith(
+      `Failed to remove message ${messageId}`,
+    ),
   )?.arguments[1];
 }
 
@@ -405,7 +409,9 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       await runWorker(fake.queue, { signal: controller.signal, sleep });
 
       assert.ok(
-        loggedError(`Error processing message failing (traceId ${body.traceId}):`),
+        loggedError(
+          `Error processing message failing (traceId ${body.traceId}):`,
+        ),
       );
       assert.equal(fake.deletes().length, 0);
     });
@@ -425,7 +431,9 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       assert.equal(deletes[0]?.input.ReceiptHandle, RECEIPT_HANDLE);
       assert.equal(deletes[0]?.input.QueueUrl, QUEUE_URL);
       assert.ok(
-        logged(`Message message-1 (traceId ${body.traceId}) removed from queue.`),
+        logged(
+          `Message message-1 (traceId ${body.traceId}) removed from queue.`,
+        ),
       );
     });
 
@@ -442,7 +450,9 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       await runWorker(fake.queue, { signal: controller.signal, sleep });
 
       assert.ok(
-        loggedError(`Failed to remove message first (traceId ${body.traceId}) from queue:`),
+        loggedError(
+          `Failed to remove message first (traceId ${body.traceId}) from queue:`,
+        ),
       );
       assert.match(String(ackErrorFor("first")), /Delete failed/);
       assert.equal(loggedError("Error processing message"), false);
@@ -461,7 +471,9 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       await runWorker(fake.queue, { signal: controller.signal, sleep });
 
       assert.ok(
-        loggedError(`Failed to remove message message-1 (traceId ${body.traceId}) from queue:`),
+        loggedError(
+          `Failed to remove message message-1 (traceId ${body.traceId}) from queue:`,
+        ),
       );
       assert.match(String(ackErrorFor("message-1")), /no receipt handle/);
       assert.equal(logged("removed from queue"), false);

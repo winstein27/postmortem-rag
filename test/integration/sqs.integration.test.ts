@@ -15,8 +15,13 @@ import { SqsQueue } from "../../src/queue/sqs-queue.js";
 const client = createSqsClient(env);
 const created: string[] = [];
 
-async function createQueue(name: string, attributes?: Record<string, string>): Promise<string> {
-  const { QueueUrl } = await client.send(new CreateQueueCommand({ QueueName: name, Attributes: attributes }));
+async function createQueue(
+  name: string,
+  attributes?: Record<string, string>,
+): Promise<string> {
+  const { QueueUrl } = await client.send(
+    new CreateQueueCommand({ QueueName: name, Attributes: attributes }),
+  );
   assert.ok(QueueUrl);
   created.push(QueueUrl);
   return QueueUrl;
@@ -24,21 +29,31 @@ async function createQueue(name: string, attributes?: Record<string, string>): P
 
 async function queueArn(url: string): Promise<string> {
   const { Attributes } = await client.send(
-    new GetQueueAttributesCommand({ QueueUrl: url, AttributeNames: ["QueueArn"] }),
+    new GetQueueAttributesCommand({
+      QueueUrl: url,
+      AttributeNames: ["QueueArn"],
+    }),
   );
   assert.ok(Attributes?.QueueArn);
   return Attributes.QueueArn;
 }
 
 after(async () => {
-  await Promise.all(created.map((QueueUrl) => client.send(new DeleteQueueCommand({ QueueUrl }))));
+  await Promise.all(
+    created.map((QueueUrl) =>
+      client.send(new DeleteQueueCommand({ QueueUrl })),
+    ),
+  );
   client.destroy();
 });
 
 describe("ElasticMQ provisioned by docker compose", () => {
   it("creates the ingest queue with a redrive policy to the DLQ", async () => {
     const { Attributes } = await client.send(
-      new GetQueueAttributesCommand({ QueueUrl: env.SQS_QUEUE_URL, AttributeNames: ["RedrivePolicy"] }),
+      new GetQueueAttributesCommand({
+        QueueUrl: env.SQS_QUEUE_URL,
+        AttributeNames: ["RedrivePolicy"],
+      }),
     );
     const policy = JSON.parse(Attributes?.RedrivePolicy ?? "{}");
     assert.match(policy.deadLetterTargetArn, /postmortem-ingest-dlq$/);
@@ -67,13 +82,19 @@ describe("SqsQueue against ElasticMQ", () => {
 
     await queue.ack(msg);
     // Even with a zero visibility timeout, the message does not come back after the ack
-    assert.deepEqual(await queue.receive({ waitTimeSeconds: 1, visibilityTimeoutSeconds: 0 }), []);
+    assert.deepEqual(
+      await queue.receive({ waitTimeSeconds: 1, visibilityTimeoutSeconds: 0 }),
+      [],
+    );
   });
 
   it("returns the message to the queue when it is not acked", async () => {
     const queue = new SqsQueue(client, url, z.object({ n: z.number() }));
     await queue.send({ n: 1 });
-    const [first] = await queue.receive({ waitTimeSeconds: 2, visibilityTimeoutSeconds: 1 });
+    const [first] = await queue.receive({
+      waitTimeSeconds: 2,
+      visibilityTimeoutSeconds: 1,
+    });
     assert.ok(first);
     const [again] = await queue.receive({ waitTimeSeconds: 5 });
     assert.ok(again);
@@ -88,11 +109,17 @@ describe("SqsQueue against ElasticMQ", () => {
     const controller = new AbortController();
 
     const started = performance.now();
-    const pending = queue.receive({ waitTimeSeconds: 20, signal: controller.signal });
+    const pending = queue.receive({
+      waitTimeSeconds: 20,
+      signal: controller.signal,
+    });
     setTimeout(() => controller.abort(), 200);
 
     await assert.rejects(pending, { name: "AbortError" });
-    assert.ok(performance.now() - started < 2_000, "receive should not wait for the 20 s long poll");
+    assert.ok(
+      performance.now() - started < 2_000,
+      "receive should not wait for the 20 s long poll",
+    );
   });
 });
 
@@ -101,7 +128,10 @@ describe("Dead-letter queue", () => {
     const suffix = randomUUID();
     const dlqUrl = await createQueue(`test-dlq-${suffix}`);
     const mainUrl = await createQueue(`test-main-${suffix}`, {
-      RedrivePolicy: JSON.stringify({ deadLetterTargetArn: await queueArn(dlqUrl), maxReceiveCount: "2" }),
+      RedrivePolicy: JSON.stringify({
+        deadLetterTargetArn: await queueArn(dlqUrl),
+        maxReceiveCount: "2",
+      }),
     });
 
     const schema = z.object({ boom: z.boolean() });
@@ -110,10 +140,16 @@ describe("Dead-letter queue", () => {
 
     // Receive without acking until the delivery limit is reached
     for (let i = 0; i < 2; i++) {
-      const [msg] = await main.receive({ waitTimeSeconds: 2, visibilityTimeoutSeconds: 0 });
+      const [msg] = await main.receive({
+        waitTimeSeconds: 2,
+        visibilityTimeoutSeconds: 0,
+      });
       assert.ok(msg, `delivery ${i + 1} should happen`);
     }
-    assert.deepEqual(await main.receive({ waitTimeSeconds: 1, visibilityTimeoutSeconds: 0 }), []);
+    assert.deepEqual(
+      await main.receive({ waitTimeSeconds: 1, visibilityTimeoutSeconds: 0 }),
+      [],
+    );
 
     const dlq = new SqsQueue(client, dlqUrl, schema);
     const [dead] = await dlq.receive({ waitTimeSeconds: 2 });

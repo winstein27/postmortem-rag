@@ -10,7 +10,11 @@ const { rows } = await pool.query<{ extversion: string }>(
 );
 console.log("pgvector:", rows[0]?.extversion ?? "NOT INSTALLED");
 
-const queue = new SqsQueue(sqsClient, env.SQS_QUEUE_URL, z.object({ ping: z.string() }));
+const queue = new SqsQueue(
+  sqsClient,
+  env.SQS_QUEUE_URL,
+  z.object({ ping: z.string() }),
+);
 console.log("queue url:", queue.queueUrl);
 const id = await queue.send({ ping: new Date().toISOString() });
 console.log("sent:", id);

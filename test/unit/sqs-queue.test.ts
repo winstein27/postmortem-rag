@@ -40,21 +40,38 @@ describe("SqsQueue", () => {
   it("send serializes the body as JSON", async () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
     assert.equal(await queue.send({ url: "https://a" }), "msg-1");
-    const cmd = fake.calls.find((c) => c instanceof SendMessageCommand) as SendMessageCommand;
-    assert.deepEqual(cmd.input, { QueueUrl: QUEUE_URL, MessageBody: '{"url":"https://a"}' });
+    const cmd = fake.calls.find(
+      (c) => c instanceof SendMessageCommand,
+    ) as SendMessageCommand;
+    assert.deepEqual(cmd.input, {
+      QueueUrl: QUEUE_URL,
+      MessageBody: '{"url":"https://a"}',
+    });
   });
 
   it("receive uses long polling and the maximum batch size by default", async () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
     assert.deepEqual(await queue.receive(), []);
-    const cmd = fake.calls.find((c) => c instanceof ReceiveMessageCommand) as ReceiveMessageCommand;
-    assert.deepEqual(cmd.input, { QueueUrl: QUEUE_URL, MaxNumberOfMessages: 10, WaitTimeSeconds: 20 });
+    const cmd = fake.calls.find(
+      (c) => c instanceof ReceiveMessageCommand,
+    ) as ReceiveMessageCommand;
+    assert.deepEqual(cmd.input, {
+      QueueUrl: QUEUE_URL,
+      MaxNumberOfMessages: 10,
+      WaitTimeSeconds: 20,
+    });
   });
 
   it("receive passes through the given options", async () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
-    await queue.receive({ maxMessages: 1, waitTimeSeconds: 0, visibilityTimeoutSeconds: 5 });
-    const cmd = fake.calls.find((c) => c instanceof ReceiveMessageCommand) as ReceiveMessageCommand;
+    await queue.receive({
+      maxMessages: 1,
+      waitTimeSeconds: 0,
+      visibilityTimeoutSeconds: 5,
+    });
+    const cmd = fake.calls.find(
+      (c) => c instanceof ReceiveMessageCommand,
+    ) as ReceiveMessageCommand;
     assert.deepEqual(cmd.input, {
       QueueUrl: QUEUE_URL,
       MaxNumberOfMessages: 1,
@@ -79,32 +96,46 @@ describe("SqsQueue", () => {
   it("ack deletes the message by ReceiptHandle", async () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
     await queue.ack({ ReceiptHandle: "rh-1" });
-    const cmd = fake.calls.find((c) => c instanceof DeleteMessageCommand) as DeleteMessageCommand;
+    const cmd = fake.calls.find(
+      (c) => c instanceof DeleteMessageCommand,
+    ) as DeleteMessageCommand;
     assert.deepEqual(cmd.input, { QueueUrl: QUEUE_URL, ReceiptHandle: "rh-1" });
   });
 
   it("ack throws for a message without a ReceiptHandle and sends nothing", async () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
-    await assert.rejects(queue.ack({ MessageId: "msg-1" }), /msg-1: it has no receipt handle/);
+    await assert.rejects(
+      queue.ack({ MessageId: "msg-1" }),
+      /msg-1: it has no receipt handle/,
+    );
     assert.equal(fake.calls.length, 0);
   });
 
   it("ack propagates a failed delete", async () => {
     const failing = fakeClient((cmd) => {
-      if (cmd instanceof DeleteMessageCommand) throw new Error("ReceiptHandleIsInvalid");
+      if (cmd instanceof DeleteMessageCommand)
+        throw new Error("ReceiptHandleIsInvalid");
       return {};
     });
     const queue = new SqsQueue(failing.client, QUEUE_URL, schema);
-    await assert.rejects(queue.ack({ ReceiptHandle: "rh-1" }), /ReceiptHandleIsInvalid/);
+    await assert.rejects(
+      queue.ack({ ReceiptHandle: "rh-1" }),
+      /ReceiptHandleIsInvalid/,
+    );
   });
 
   it("parse deserializes the body", () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
-    assert.deepEqual(queue.parse({ Body: '{"url":"https://a"}' }), { url: "https://a" });
+    assert.deepEqual(queue.parse({ Body: '{"url":"https://a"}' }), {
+      url: "https://a",
+    });
   });
 
   it("parse throws when the body does not match the schema", () => {
     const queue = new SqsQueue(fake.client, QUEUE_URL, schema);
-    assert.throws(() => queue.parse({ Body: '{"link":"https://a"}' }), z.ZodError);
+    assert.throws(
+      () => queue.parse({ Body: '{"link":"https://a"}' }),
+      z.ZodError,
+    );
   });
 });

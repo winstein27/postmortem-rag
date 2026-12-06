@@ -19,10 +19,16 @@ describe("Postgres + pgvector", () => {
   it("stores vectors, runs a similarity search, and converts results back to arrays", async () => {
     const client = await pool.connect();
     try {
-      await client.query("CREATE TEMP TABLE items (id int PRIMARY KEY, embedding vector(3))");
+      await client.query(
+        "CREATE TEMP TABLE items (id int PRIMARY KEY, embedding vector(3))",
+      );
       await client.query(
         "INSERT INTO items VALUES (1, $1), (2, $2), (3, $3)",
-        [[1, 0, 0], [0, 1, 0], [0.9, 0.1, 0]].map((v) => pgvector.toSql(v)),
+        [
+          [1, 0, 0],
+          [0, 1, 0],
+          [0.9, 0.1, 0],
+        ].map((v) => pgvector.toSql(v)),
       );
 
       const { rows } = await client.query<{ id: number; embedding: number[] }>(
@@ -30,7 +36,10 @@ describe("Postgres + pgvector", () => {
         [pgvector.toSql([1, 0, 0])],
       );
 
-      assert.deepEqual(rows.map((r) => r.id), [1, 3]);
+      assert.deepEqual(
+        rows.map((r) => r.id),
+        [1, 3],
+      );
       // registerTypes (via onConnect) makes the driver return number[] instead of a string
       assert.deepEqual(rows[0]?.embedding, [1, 0, 0]);
     } finally {

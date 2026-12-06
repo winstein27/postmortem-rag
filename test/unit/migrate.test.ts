@@ -44,8 +44,7 @@ describe("pendingMigrations", () => {
 
   it("throws on two files with the same number", () => {
     assert.throws(
-      () =>
-        pendingMigrations(["0001_a.sql", "0001_b.sql"], new Set()),
+      () => pendingMigrations(["0001_a.sql", "0001_b.sql"], new Set()),
       /Duplicate migration number 0001/,
     );
   });

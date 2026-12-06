@@ -122,7 +122,9 @@ export function chunkPage(page: Page, options: ChunkOptions): Chunk[] {
 function buildPrefix(page: Page, sectionTitle: string): string {
   const lines = [`Title: ${page.title}`];
   if (page.incidentDate) {
-    lines.push(`Incident date: ${page.incidentDate.toISOString().slice(0, 10)}`);
+    lines.push(
+      `Incident date: ${page.incidentDate.toISOString().slice(0, 10)}`,
+    );
   }
   if (sectionTitle !== "") {
     lines.push(`Section: ${sectionTitle}`);
@@ -155,14 +157,17 @@ function mergeSmallSections(
         .sort((a, b) => (result[a]?.tokens ?? 0) - (result[b]?.tokens ?? 0));
 
       for (const j of neighbors) {
-        const [first, second] = j < i ? [result[j], section] : [section, result[j]];
+        const [first, second] =
+          j < i ? [result[j], section] : [section, result[j]];
         if (!first || !second) continue;
 
         const content = `${first.content}${PARAGRAPH}${second.content}`;
         const tokens = countTokens(content);
         if (tokens > maxTokens) continue;
 
-        const title = [first.title, second.title].filter((t) => t !== "").join(" / ");
+        const title = [first.title, second.title]
+          .filter((t) => t !== "")
+          .join(" / ");
         result.splice(Math.min(i, j), 2, { title, content, tokens });
         merged = true;
         break;
@@ -175,8 +180,8 @@ function mergeSmallSections(
 
 /** Splits a section over the limit into chunk contents. */
 function splitSection(content: string, options: ChunkOptions): string[] {
-  const units = splitKeepingSeparators(content, PARAGRAPHS, "").flatMap((paragraph) =>
-    breakUnit(paragraph, 0, options),
+  const units = splitKeepingSeparators(content, PARAGRAPHS, "").flatMap(
+    (paragraph) => breakUnit(paragraph, 0, options),
   );
   return pack(units, options);
 }
@@ -248,9 +253,12 @@ function pack(units: Unit[], options: ChunkOptions): string[] {
 
     chunks.push(join(current));
     const tail = overlapTail(last.text, 0, options);
-    const withOverlap = tail === undefined ? undefined : [{ text: tail, separator: "" }, unit];
+    const withOverlap =
+      tail === undefined ? undefined : [{ text: tail, separator: "" }, unit];
     current =
-      withOverlap && countTokens(join(withOverlap)) <= maxTokens ? withOverlap : [unit];
+      withOverlap && countTokens(join(withOverlap)) <= maxTokens
+        ? withOverlap
+        : [unit];
   }
 
   if (current.length > 0) {
@@ -302,6 +310,8 @@ function overlapTail(
 /** Joins units, dropping the separator of the first one. */
 function join(units: Unit[]): string {
   return units
-    .map((unit, index) => (index === 0 ? unit.text : `${unit.separator}${unit.text}`))
+    .map((unit, index) =>
+      index === 0 ? unit.text : `${unit.separator}${unit.text}`,
+    )
     .join("");
 }
