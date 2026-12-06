@@ -5,7 +5,8 @@ import { env } from "../config/env.js";
 export function createPool(connectionString: string): pg.Pool {
   return new pg.Pool({
     connectionString,
-    // Awaited by the pool before handing out the client
+    // Awaited by the pool before handing out the client; @types/pg types it as returning void
+    // oxlint-disable-next-line typescript/no-misused-promises
     onConnect: async (client) => {
       // `date` columns come back as 'YYYY-MM-DD' strings. The default parser builds a Date at
       // local midnight, which shifts the day when converted to UTC. Write dates the same way:

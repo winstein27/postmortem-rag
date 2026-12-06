@@ -24,7 +24,7 @@ export async function handler(message: Message, ingestMessage: IngestMessage) {
   const page = await fetchPage(ingestMessage.url);
   console.log(`Message ${name}: page downloaded.`);
 
-  const extractedPage = extractPage(page);
+  const _extractedPage = extractPage(page);
   console.log(`Message ${name}: page extracted.`);
 }
 

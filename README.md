@@ -144,16 +144,17 @@ npm run test:integration  # needs `npm run infra:up`
 npm test                  # both
 npm run typecheck
 npm run format            # Prettier, default options; `format:check` only checks
+npm run lint              # Oxlint, including type-aware rules such as no-floating-promises
 ```
 
-CI (GitHub Actions) runs the format check, typecheck, unit tests, and build on every push and pull request, and the integration tests in a separate job against the same Docker Compose stack.
+CI (GitHub Actions) runs the format check, lint, typecheck, unit tests, and build on every push and pull request, and the integration tests in a separate job against the same Docker Compose stack.
 
 Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, that a chunk requires its embedding prefix and a positive token count, and that a date round-trips as the same `'YYYY-MM-DD'` string. The chunking unit tests use a fake tokenizer that counts words, so every expected split can be checked by hand.
 
 ## Project layout
 
 ```
-.github/workflows/ci.yml     CI: format check, typecheck, unit tests, and build; integration tests against the stack
+.github/workflows/ci.yml     CI: format check, lint, typecheck, unit tests, and build; integration tests against the stack
 docker/
   elasticmq/elasticmq.conf   ingest queue and DLQ (redrive policy)
   postgres/init.sql          enables the vector extension
@@ -208,7 +209,7 @@ The goal is to measure the system, not just demo it.
 - [ ] Hybrid search with RRF, compared against vector-only
 - [ ] Hardening: host allowlist and response size limit on page download, structured logs with a trace ID from producer to worker (Pino)
 - [x] CI on GitHub Actions: typecheck, unit and integration tests, and build on every push
-- [ ] Lint and formatting, checked in CI
+- [x] Lint and formatting, checked in CI
 - [ ] Results and limitations in this README
 
 **Full version**

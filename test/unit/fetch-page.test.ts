@@ -10,7 +10,7 @@ describe("fetch page", () => {
   const headers = { "content-type": "text/html; charset=utf-8" };
 
   before(async () => {
-    server = createServer(async (req, res) => {
+    server = createServer((req, res) => {
       if (req.url === "/ok") {
         res.writeHead(200, headers);
         res.end(html);

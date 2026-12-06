@@ -22,7 +22,8 @@
     "test:watch": "node --env-file=.env.test --import tsx --test --watch \"test/unit/**/*.test.ts\"",
     "test:integration": "node --env-file=.env.test --import tsx --test --test-concurrency=1 \"test/integration/**/*.test.ts\"",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "lint": "oxlint --type-aware --deny-warnings"
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "^3.1164.0",
@@ -34,6 +35,8 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "prettier": "3.10.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

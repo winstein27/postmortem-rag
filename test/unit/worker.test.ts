@@ -202,7 +202,13 @@ beforeEach(() => {
     globalThis,
     "fetch",
     (input: string | URL | Request, init?: RequestInit) =>
-      realFetch(String(input).replace(POSTMORTEM_ORIGIN, baseUrl), init),
+      realFetch(
+        (input instanceof Request ? input.url : input.toString()).replace(
+          POSTMORTEM_ORIGIN,
+          baseUrl,
+        ),
+        init,
+      ),
   );
 });
 

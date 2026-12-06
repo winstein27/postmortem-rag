@@ -24,6 +24,7 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 - `npm run producer`, `npm run worker`, `npm run db:migrate`, `npm run smoke`, `npm run queue:stats`
 - `npm run typecheck`
 - `npm run format` (Prettier, default options), `npm run format:check` (runs in CI)
+- `npm run lint` (Oxlint with type-aware rules, config in `.oxlintrc.json`; runs in CI)
 - `npm run test:unit` (no Docker, no network), `npm run test:watch`, `npm run test:integration` (needs the stack), `npm test` (both)
 
 Before saying a task is done, run `npm run typecheck` and `npm run test:unit`, and report the result.

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   check:
-    name: Format, typecheck, unit tests, build
+    name: Format, lint, typecheck, unit tests, build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,6 +27,7 @@ jobs:
 
       - run: npm ci
       - run: npm run format:check
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:unit
       - run: npm run build

@@ -159,7 +159,7 @@ describe("schema", () => {
   const insertChunk = `
     INSERT INTO chunks (document_id, ordinal, embedding_prefix, content, token_count, embedding)
     VALUES ($1, $2, 'Title: Title', 'text', 1, $3)`;
-  const vector1024 = pgvector.toSql(new Array(1024).fill(0.1));
+  const vector1024 = pgvector.toSql(Array.from({ length: 1024 }, () => 0.1));
 
   /** Migrated temp database, accessed through the application pool (pgvector and date parsers). */
   async function withSchema(fn: (client: pg.PoolClient) => Promise<void>) {
