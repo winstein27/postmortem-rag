@@ -93,7 +93,7 @@ The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every ve
 - **A merged section keeps both titles only in `section_title`.** The content of the two sections is joined with a blank line, without the heading of the second one.
 - **Sections are flat.** `h2` and `h3` headings both start a section, so an `h3` section loses the title of the `h2` above it.
 - **Shutdown may outlast the stop timeout.** On SIGINT or SIGTERM the worker cancels a long poll or a backoff wait at once, but finishes the message in progress, which can take about 40 s. `docker stop` waits 10 s and ECS 30 s by default before a SIGKILL; a killed message is not lost, it comes back after the visibility timeout.
-- **Small corpus during development.** `data/urls.txt` holds a handful of URLs for now. With so few chunks, the top 5 almost always contains the right one, so the evaluation only becomes meaningful after the list grows to 50 or more postmortems.
+- **Small corpus.** `data/urls.txt` holds 50 Cloudflare blog posts (2012 to 2026). Most are postmortems of Cloudflare's own incidents; a few describe how an external event (the Dyn DDoS, the .de DNSSEC failure, the Okta compromise, Heartbleed) affected Cloudflare. Fifty documents is still small for retrieval evaluation.
 
 ## Tech stack
 
@@ -212,7 +212,7 @@ The goal is to measure the system, not just demo it.
 - [x] Chunking (`chunk-v1`: by section, split at paragraphs over 500 tokens with up to 100 tokens of overlap), with tests
 - [x] Embeddings and idempotent replace of a document's chunks
 - [ ] Vector search and `POST /ask` with citations (first end-to-end path)
-- [ ] Grow `data/urls.txt` to 50+ postmortems
+- [x] Grow `data/urls.txt` to 50+ postmortems
 - [ ] Golden set and `npm run eval`
 - [ ] Hybrid search with RRF, compared against vector-only
 - [ ] Hardening: host allowlist and response size limit on page download, structured logs with a trace ID from producer to worker (Pino)
