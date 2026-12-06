@@ -172,12 +172,13 @@ src/
   ingest/extracted-page.ts   ExtractedPage type: title, incident and publish dates, sections, text
   ingest/extract-page.ts     extracts a Cloudflare blog post from HTML (cheerio)
   ingest/chunk-page.ts       splits an extracted page into chunks (chunk-v1 rules)
+  embeddings/embeddings-provider.ts  provider interface; embedTexts checks vector count and dimensions
   db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
   producer.ts                one message per URL in data/urls.txt
   worker.ts                  polls the queue; downloads, extracts, and acks each message; graceful shutdown (in progress)
 scripts/                     smoke test and queue stats
-test/unit, test/integration
+test/unit, test/integration, test/fakes (fake providers for tests)
 ```
 
 ## Evaluation (planned)
