@@ -30,7 +30,10 @@ async function withTempDatabase(
     await fn(pool, url.toString());
   } finally {
     await pool.end();
-    await adminPool.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    // No FORCE: pool.end() resolves before the server has closed the connections, and FORCE
+    // would terminate them, raising an unhandled pool error. A plain DROP waits up to 5 s for
+    // them to exit, and fails loudly if a test leaked a connection.
+    await adminPool.query(`DROP DATABASE ${name}`);
   }
 }
 
