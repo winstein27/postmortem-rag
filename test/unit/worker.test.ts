@@ -18,9 +18,13 @@ import {
   type Mock,
 } from "node:test";
 import type { setTimeout } from "node:timers/promises";
+import type { IngestDeps } from "../../src/ingest/ingest-document.js";
 import { ingestMessageSchema } from "../../src/ingest/ingest-message.js";
+import { currentPipelineVersion } from "../../src/ingest/pipeline-version.js";
 import { SqsQueue } from "../../src/queue/sqs-queue.js";
 import { getMessage, handler, runWorker } from "../../src/worker.js";
+import { FakeDocumentStore } from "../fakes/fake-document-store.js";
+import { FakeEmbeddingsProvider } from "../fakes/fake-embeddings-provider.js";
 
 const QUEUE_URL = "http://sqs.local/000000000000/postmortem-ingest";
 const RECEIPT_HANDLE = "receipt-message-1";
@@ -144,6 +148,18 @@ function fakeSleep(onSleep: () => void = () => {}) {
 /** The error the AWS SDK and node:timers/promises throw when a signal aborts. */
 function abortError() {
   return new DOMException("This operation was aborted", "AbortError");
+}
+
+/** Ingest dependencies with no database and no network. */
+function fakeDeps(
+  store = new FakeDocumentStore(),
+  provider = new FakeEmbeddingsProvider(),
+): IngestDeps {
+  return {
+    store,
+    provider,
+    pipelineVersion: currentPipelineVersion(provider),
+  };
 }
 
 function message(body: unknown, id = "message-1"): Message {
@@ -289,7 +305,10 @@ describe("worker handler", () => {
     it("rejects a non-2xx response", async () => {
       const body = ingestBody("/server-error");
 
-      await assert.rejects(handler(message(body), body), /HTTP: 500/);
+      await assert.rejects(
+        handler(message(body), body, fakeDeps()),
+        /HTTP: 500/,
+      );
 
       assert.deepEqual(requests, ["/server-error"]);
     });
@@ -297,7 +316,10 @@ describe("worker handler", () => {
     it("rejects a page that does not exist", async () => {
       const body = ingestBody("/missing");
 
-      await assert.rejects(handler(message(body), body), /HTTP: 404/);
+      await assert.rejects(
+        handler(message(body), body, fakeDeps()),
+        /HTTP: 404/,
+      );
     });
   });
 
@@ -305,21 +327,64 @@ describe("worker handler", () => {
     it("rejects a page that is not a blog post", async () => {
       const body = ingestBody("/not-an-article");
 
-      await assert.rejects(handler(message(body), body), /article-content/);
+      await assert.rejects(
+        handler(message(body), body, fakeDeps()),
+        /article-content/,
+      );
 
       assert.deepEqual(requests, ["/not-an-article"]);
     });
   });
 
   describe("success", () => {
-    it("downloads and extracts the page", async () => {
+    it("downloads, extracts, and stores the page with its chunks", async () => {
       const body = ingestBody("/article");
+      const store = new FakeDocumentStore();
+      const provider = new FakeEmbeddingsProvider();
+      provider.inputTokens = 9;
 
-      await handler(message(body), body);
+      await handler(message(body), body, fakeDeps(store, provider));
 
       assert.deepEqual(requests, ["/article"]);
       assert.ok(
         logged(`Message message-1 (traceId ${body.traceId}): page extracted.`),
+      );
+      assert.equal(store.replaced.length, 1);
+      assert.equal(store.replaced[0]?.document.url, body.url);
+      const estimated = store.replaced[0]?.document.estimatedInputTokens;
+      assert.ok(
+        logged(
+          `Message message-1 (traceId ${body.traceId}): stored 1 chunks; tokens estimated ${estimated}, billed 9.`,
+        ),
+      );
+    });
+
+    it("logs an unchanged page as skipped", async () => {
+      const body = ingestBody("/article");
+      const store = new FakeDocumentStore();
+      store.replaceResult = "unchanged";
+
+      await handler(message(body), body, fakeDeps(store));
+
+      assert.ok(
+        logged(
+          `Message message-1 (traceId ${body.traceId}): unchanged, skipped.`,
+        ),
+      );
+    });
+  });
+
+  describe("storage errors", () => {
+    it("rejects when the embeddings call fails", async () => {
+      const body = ingestBody("/article");
+      const provider = new FakeEmbeddingsProvider();
+      provider.respond = async () => {
+        throw new Error("Voyage is down");
+      };
+
+      await assert.rejects(
+        handler(message(body), body, fakeDeps(undefined, provider)),
+        /Voyage is down/,
       );
     });
   });
@@ -336,7 +401,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[first], [], [second]]);
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.deepEqual(
         fake.deletes().map((command) => command.input.ReceiptHandle),
@@ -351,7 +420,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[], []]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.equal(fake.receives(), 3);
       for (const options of fake.receiveOptions) {
@@ -368,7 +441,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[bad], [good]]);
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.deepEqual(
         fake.deletes().map((command) => command.input.ReceiptHandle),
@@ -384,7 +461,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[message("not json", "bad")]]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.ok(loggedError("Error processing message bad:"));
       assert.equal(errorFor("bad") instanceof SyntaxError, true);
@@ -398,12 +479,40 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[bad]]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.ok(loggedError("Error processing message bad:"));
       assert.equal((errorFor("bad") as Error).name, "ZodError");
       assert.equal(fake.deletes().length, 0);
       assert.deepEqual(requests, []);
+    });
+
+    it("keeps a message in the queue when storing fails", async () => {
+      const controller = new AbortController();
+      const body = ingestBody("/article");
+      const fake = scriptedQueue(controller, [[message(body, "failing")]]);
+      const { sleep } = fakeSleep();
+      const store = new FakeDocumentStore();
+      store.replace = async () => {
+        throw new Error("connection lost");
+      };
+
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(store),
+      });
+
+      assert.ok(
+        loggedError(
+          `Error processing message failing (traceId ${body.traceId}):`,
+        ),
+      );
+      assert.equal(fake.deletes().length, 0);
     });
 
     it("logs the MessageId and trace ID when processing fails after parsing", async () => {
@@ -412,7 +521,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[message(body, "failing")]]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.ok(
         loggedError(
@@ -430,7 +543,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[message(body)]]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       const deletes = fake.deletes();
       assert.equal(deletes.length, 1);
@@ -453,7 +570,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       );
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.ok(
         loggedError(
@@ -474,7 +595,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [[withoutHandle]]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.ok(
         loggedError(
@@ -493,7 +618,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [new Error("Connection refused")]);
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.ok(loggedError("Failed to receive from the queue"));
       assert.deepEqual(waits, [1_000]);
@@ -506,7 +635,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, failures);
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.deepEqual(
         waits,
@@ -524,7 +657,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       ]);
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.deepEqual(waits, [1_000, 2_000, 1_000]);
     });
@@ -539,7 +676,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       ]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.equal(fake.receives(), 0);
       assert.deepEqual(requests, []);
@@ -557,7 +698,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       ]);
       const { sleep } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.deepEqual(requests, ["/article"]);
       assert.equal(fake.deletes().length, 1);
@@ -575,7 +720,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       ]);
       const { sleep, waits } = fakeSleep();
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.equal(fake.receives(), 1);
       assert.deepEqual(waits, []);
@@ -587,7 +736,11 @@ describe("worker runWorker", { timeout: 5_000 }, () => {
       const fake = scriptedQueue(controller, [new Error("Down")]);
       const { sleep, waits } = fakeSleep(() => controller.abort());
 
-      await runWorker(fake.queue, { signal: controller.signal, sleep });
+      await runWorker(fake.queue, {
+        signal: controller.signal,
+        sleep,
+        deps: fakeDeps(),
+      });
 
       assert.deepEqual(waits, [1_000]);
       assert.equal(fake.receives(), 1);

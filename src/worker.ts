@@ -1,13 +1,20 @@
 import type { Message } from "@aws-sdk/client-sqs";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { VoyageAIClient } from "voyageai";
 import { env } from "./config/env.js";
+import { PostgresDocumentStore } from "./db/document-store.js";
+import { registerPipelineVersion } from "./db/pipeline-versions.js";
+import { pool } from "./db/pool.js";
+import { VoyageEmbeddingsProvider } from "./embeddings/voyage-provider.js";
 import { extractPage } from "./ingest/extract-page.js";
 import { fetchPage } from "./ingest/fetch-page.js";
+import { ingestDocument, type IngestDeps } from "./ingest/ingest-document.js";
 import {
   ingestMessageSchema,
   type IngestMessage,
 } from "./ingest/ingest-message.js";
+import { currentPipelineVersion } from "./ingest/pipeline-version.js";
 import { sqsClient } from "./queue/sqs-client.js";
 import { SqsQueue } from "./queue/sqs-queue.js";
 
@@ -17,15 +24,30 @@ function describeMessage(message: Message, ingestMessage?: IngestMessage) {
   return ingestMessage ? `${id} (traceId ${ingestMessage.traceId})` : id;
 }
 
-export async function handler(message: Message, ingestMessage: IngestMessage) {
+export async function handler(
+  message: Message,
+  ingestMessage: IngestMessage,
+  deps: IngestDeps,
+) {
   const name = describeMessage(message, ingestMessage);
   console.log(`Processing message ${name}.`);
 
   const page = await fetchPage(ingestMessage.url);
   console.log(`Message ${name}: page downloaded.`);
 
-  const _extractedPage = extractPage(page);
+  const extractedPage = extractPage(page);
   console.log(`Message ${name}: page extracted.`);
+
+  const outcome = await ingestDocument(ingestMessage.url, extractedPage, deps);
+  if (outcome.status === "unchanged") {
+    console.log(`Message ${name}: unchanged, skipped.`);
+  } else {
+    // Billed vs estimated tokens measure the error of the token estimate.
+    console.log(
+      `Message ${name}: stored ${outcome.chunks} chunks; tokens estimated ` +
+        `${outcome.estimatedInputTokens}, billed ${outcome.embeddingInputTokens ?? "unknown"}.`,
+    );
+  }
 }
 
 export async function getMessage(
@@ -47,9 +69,11 @@ export async function runWorker(
   {
     signal,
     sleep,
+    deps,
   }: {
     signal: AbortSignal;
     sleep: typeof setTimeout;
+    deps: IngestDeps;
   },
 ): Promise<void> {
   let errorWaitTime = 1_000;
@@ -81,7 +105,7 @@ export async function runWorker(
     let ingestMessage: IngestMessage | undefined;
     try {
       ingestMessage = queue.parse(message);
-      await handler(message, ingestMessage);
+      await handler(message, ingestMessage, deps);
     } catch (err) {
       console.error(
         `Error processing message ${describeMessage(message, ingestMessage)}:\n`,
@@ -106,13 +130,37 @@ export async function runWorker(
 }
 
 async function main() {
+  if (!env.VOYAGE_API_KEY) {
+    throw new Error("VOYAGE_API_KEY is required to run the worker.");
+  }
+  const provider = new VoyageEmbeddingsProvider(
+    new VoyageAIClient({ apiKey: env.VOYAGE_API_KEY }),
+  );
+  const pipelineVersion = currentPipelineVersion(provider);
+  // Fails before receiving anything if the stored version uses another model.
+  await registerPipelineVersion(pool, pipelineVersion);
+  console.log(`Pipeline version ${pipelineVersion.id} registered.`);
+
+  const deps: IngestDeps = {
+    store: new PostgresDocumentStore(pool),
+    provider,
+    pipelineVersion,
+  };
   const queue = new SqsQueue(sqsClient, env.SQS_QUEUE_URL, ingestMessageSchema);
 
   const controller = new AbortController();
   process.once("SIGINT", () => controller.abort());
   process.once("SIGTERM", () => controller.abort());
 
-  await runWorker(queue, { signal: controller.signal, sleep: setTimeout });
+  try {
+    await runWorker(queue, {
+      signal: controller.signal,
+      sleep: setTimeout,
+      deps,
+    });
+  } finally {
+    await pool.end();
+  }
 
   console.log("Worker stopped.");
 }

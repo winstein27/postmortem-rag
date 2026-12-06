@@ -7,7 +7,7 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 ## Architecture
 
 - **Producer** (`src/producer.ts`): reads `data/urls.txt` and sends one message per postmortem URL to the `postmortem-ingest` queue. Done.
-- **Worker** (`src/worker.ts`): receives one message, downloads the page, extracts title, date, sections, and text, stores the document, splits it into chunks, creates embeddings, replaces the document's chunks in Postgres (pgvector), and only then deletes the message. In progress: the loop (one message per receive, exponential backoff on receive errors, graceful shutdown on SIGINT/SIGTERM), download, extraction, and ack are done; chunking (`src/ingest/chunk-page.ts`) is done but not called yet; nothing is stored yet.
+- **Worker** (`src/worker.ts`): receives one message, downloads the page, extracts title, date, sections, and text, stores the document, splits it into chunks, creates embeddings, replaces the document's chunks in Postgres (pgvector), and only then deletes the message. Done: one message per receive, exponential backoff on receive errors, graceful shutdown on SIGINT/SIGTERM. Storage goes through `src/ingest/ingest-document.ts` (skips when hash and pipeline version match) and `src/db/document-store.ts` (one transaction). Needs `VOYAGE_API_KEY`; registers its pipeline version at startup.
 - **DLQ**: messages that fail 3 times go to `postmortem-ingest-dlq`.
 - **Query API** (next): `POST /ask` with Fastify. Embeds the question, retrieves the top 5 chunks, asks the LLM to answer only from them with `[n]` citations, and returns the sources.
 - **Evaluation**: `npm run eval` runs the golden set and prints hit rate@5, MRR, valid citations, and correct refusals.

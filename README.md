@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, acks it, backs off when the queue is unreachable, and stops gracefully on SIGINT or SIGTERM; it does not store anything yet. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Chunking (`chunk-v1`) is built and tested but not wired into the worker yet; embeddings, retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -149,7 +149,7 @@ npm run lint              # Oxlint, including type-aware rules such as no-floati
 
 CI (GitHub Actions) runs the format check, lint, typecheck, unit tests, and build on every push and pull request, and the integration tests in a separate job against the same Docker Compose stack.
 
-Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, that a chunk requires its embedding prefix and a positive token count, that a document requires its estimated input tokens and accepts null billed tokens, that token counts cannot be negative, and that a date round-trips as the same `'YYYY-MM-DD'` string. The chunking unit tests use a fake tokenizer that counts words, so every expected split can be checked by hand. The embeddings tests use a fake provider and a fake Voyage client, with no network.
+Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, that a chunk requires its embedding prefix and a positive token count, that a document requires its estimated input tokens and accepts null billed tokens, that token counts cannot be negative, and that a date round-trips as the same `'YYYY-MM-DD'` string. The chunking unit tests use a fake tokenizer that counts words, so every expected split can be checked by hand. The embeddings tests use a fake provider and a fake Voyage client, with no network. The document store tests run in a fresh database each: a new document with its chunks, replacing every chunk when the hash or pipeline version changes, no change when both match, a full rollback when a chunk fails, and one set of chunks when the same document is stored twice at once; pipeline version registration fails on another model or dimensions.
 
 ## Project layout
 
@@ -173,12 +173,17 @@ src/
   ingest/extract-page.ts     extracts a Cloudflare blog post from HTML (cheerio)
   ingest/chunk-page.ts       splits an extracted page into chunks (chunk-v1 rules)
   ingest/estimate-tokens.ts  estimates tokens as characters / 4
+  ingest/content-hash.ts     SHA-256 of the extracted title, dates, and sections
+  ingest/pipeline-version.ts current pipeline version: chunking version, model, dimensions
+  ingest/ingest-document.ts  skips an unchanged document; otherwise chunks, embeds, and stores it
   embeddings/voyage-provider.ts  Voyage adapter: batches by API limits, 30 s timeout, no SDK retries
   embeddings/embeddings-provider.ts  provider interface; embedTexts checks vector count and dimensions
   db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
+  db/pipeline-versions.ts    registers the worker's pipeline version; fails on another model or dimensions
+  db/document-store.ts       upserts a document and replaces its chunks in one transaction
   producer.ts                one message per URL in data/urls.txt
-  worker.ts                  polls the queue; downloads, extracts, and acks each message; graceful shutdown (in progress)
+  worker.ts                  polls the queue; downloads, extracts, stores, and acks each message; graceful shutdown
 scripts/                     smoke test and queue stats
 test/unit, test/integration, test/fakes (fake providers for tests)
 ```
@@ -205,7 +210,7 @@ The goal is to measure the system, not just demo it.
 - [x] Worker: receive, download, extract, delete; failures reach the DLQ
 - [x] Schema and migrations: `documents` (unique URL, content hash, pipeline version, extracted text), `chunks`, and `pipeline_versions`
 - [x] Chunking (`chunk-v1`: by section, split at paragraphs over 500 tokens with up to 100 tokens of overlap), with tests
-- [ ] Embeddings and idempotent replace of a document's chunks
+- [x] Embeddings and idempotent replace of a document's chunks
 - [ ] Vector search and `POST /ask` with citations (first end-to-end path)
 - [ ] Grow `data/urls.txt` to 50+ postmortems
 - [ ] Golden set and `npm run eval`
