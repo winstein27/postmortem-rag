@@ -29,6 +29,22 @@ describe("parseEnv", () => {
     assert.throws(() => parseEnv({ ...base, SQS_ENDPOINT: "not-a-url" }));
   });
 
+  it("leaves VOYAGE_API_KEY optional", () => {
+    assert.equal(parseEnv(base).VOYAGE_API_KEY, undefined);
+  });
+
+  it("keeps VOYAGE_API_KEY when set", () => {
+    const env = parseEnv({ ...base, VOYAGE_API_KEY: "test-key" });
+    assert.equal(env.VOYAGE_API_KEY, "test-key");
+  });
+
+  it("treats an empty VOYAGE_API_KEY as unset", () => {
+    assert.equal(
+      parseEnv({ ...base, VOYAGE_API_KEY: "" }).VOYAGE_API_KEY,
+      undefined,
+    );
+  });
+
   it("rejects an invalid SQS_QUEUE_URL", () => {
     assert.throws(() =>
       parseEnv({ ...base, SQS_QUEUE_URL: "postmortem-ingest" }),
