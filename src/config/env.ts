@@ -18,6 +18,12 @@ const envSchema = z.object({
     .min(1)
     .optional()
     .or(z.literal("").transform(() => undefined)),
+  /** Optional: when unset, the Anthropic SDK falls back to an `ant auth login` profile. */
+  ANTHROPIC_API_KEY: z
+    .string()
+    .min(1)
+    .optional()
+    .or(z.literal("").transform(() => undefined)),
 });
 
 export type Env = z.infer<typeof envSchema>;

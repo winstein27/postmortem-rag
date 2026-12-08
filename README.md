@@ -178,6 +178,8 @@ src/
   ingest/ingest-document.ts  skips an unchanged document; otherwise chunks, embeds, and stores it
   embeddings/voyage-provider.ts  Voyage adapter: batches by API limits, 30 s timeout, no SDK retries
   embeddings/embeddings-provider.ts  provider interface; embedTexts checks vector count and dimensions
+  llm/llm-provider.ts        LLM provider interface; errors for refused, truncated, and empty answers
+  llm/claude-provider.ts     Claude adapter (Sonnet 5.5): server-side fallback on refusals, 30 s timeout, 1 retry
   db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
   db/pipeline-versions.ts    registers the worker's pipeline version; fails on another model or dimensions

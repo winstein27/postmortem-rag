@@ -45,6 +45,19 @@ describe("parseEnv", () => {
     );
   });
 
+  it("leaves ANTHROPIC_API_KEY optional and treats an empty one as unset", () => {
+    assert.equal(parseEnv(base).ANTHROPIC_API_KEY, undefined);
+    assert.equal(
+      parseEnv({ ...base, ANTHROPIC_API_KEY: "" }).ANTHROPIC_API_KEY,
+      undefined,
+    );
+  });
+
+  it("keeps ANTHROPIC_API_KEY when set", () => {
+    const env = parseEnv({ ...base, ANTHROPIC_API_KEY: "test-key" });
+    assert.equal(env.ANTHROPIC_API_KEY, "test-key");
+  });
+
   it("rejects an invalid SQS_QUEUE_URL", () => {
     assert.throws(() =>
       parseEnv({ ...base, SQS_QUEUE_URL: "postmortem-ingest" }),
