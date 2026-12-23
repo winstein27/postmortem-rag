@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). The API and evaluation are not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). The answer step (prompt, citation parsing, sources) is written and tested with a fake LLM, but has not been run against the real one yet. The API and evaluation are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -93,6 +93,8 @@ The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every ve
 - **A merged section keeps both titles only in `section_title`.** The content of the two sections is joined with a blank line, without the heading of the second one.
 - **Sections are flat.** `h2` and `h3` headings both start a section, so an `h3` section loses the title of the `h2` above it.
 - **Shutdown may outlast the stop timeout.** On SIGINT or SIGTERM the worker cancels a long poll or a backoff wait at once, but finishes the message in progress, which can take about 40 s. `docker stop` waits 10 s and ECS 30 s by default before a SIGKILL; a killed message is not lost, it comes back after the visibility timeout.
+- **English only.** The postmortems, the questions, and the answers are all in English. The language of a question is not checked: one in another language is still searched, but retrieval is not evaluated for it, and the answer is meant to come back in English.
+- **Bracketed numbers in a postmortem can look like citations.** If the model copies text such as `arr[1]` into its answer, the `[1]` is read as a citation of excerpt 1. The prompt reserves square brackets for citations, which makes this unlikely but not impossible.
 - **Small corpus.** `data/urls.txt` holds 50 Cloudflare blog posts (2012 to 2026). Most are postmortems of Cloudflare's own incidents; a few describe how an external event (the Dyn DDoS, the .de DNSSEC failure, the Okta compromise, Heartbleed) affected Cloudflare. Fifty documents is still small for retrieval evaluation.
 
 ## Tech stack
@@ -120,6 +122,7 @@ npm run queue:stats     # message counts per queue, including the DLQ
 npm run producer        # enqueue one message per URL in data/urls.txt
 npm run worker          # consume and ingest (in progress); Ctrl+C stops it after the current message
 npm run search -- "What caused the outage?"  # print the 5 nearest chunks (needs VOYAGE_API_KEY)
+npm run ask -- "What caused the outage?"     # answer with cited sources (also needs Anthropic credentials)
 ```
 
 `npm run infra:down` stops the stack. Schema changes go in a new numbered file in `migrations/` (`NNNN_name.sql`), never in an applied one; `npm run db:migrate` applies each pending file in its own transaction and records it in `schema_migrations`. `docker/postgres/init.sql` only enables the vector extension, and runs only when the database volume is created, so after changing it, recreate the volume with `docker compose down -v`.
@@ -187,9 +190,12 @@ src/
   db/document-store.ts       upserts a document and replaces its chunks in one transaction
   db/chunk-search.ts         exact vector search by cosine distance, within one pipeline version
   retrieval/retrieve-chunks.ts  embeds a question and returns the 5 nearest chunks
+  answer/prompt.ts           system prompt, no-answer sentence, and the message with the numbered excerpts
+  answer/parse-answer.ts     extracts [n] citations, removes invalid ones, rejects an uncited answer
+  answer/answer-question.ts  retrieves, asks the LLM, and returns the answer with its cited sources
   producer.ts                one message per URL in data/urls.txt
   worker.ts                  polls the queue; downloads, extracts, stores, and acks each message; graceful shutdown
-scripts/                     smoke test, queue stats, and search from the terminal
+scripts/                     smoke test, queue stats, and search and ask from the terminal
 test/unit, test/integration, test/fakes (fake providers for tests)
 ```
 

@@ -17,6 +17,7 @@
     "infra:down": "docker compose down",
     "smoke": "tsx --env-file-if-exists=.env scripts/smoke.ts",
     "search": "tsx --env-file-if-exists=.env scripts/search.ts",
+    "ask": "tsx --env-file-if-exists=.env scripts/ask.ts",
     "queue:stats": "tsx --env-file-if-exists=.env scripts/queue-stats.ts",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "node --env-file=.env.test --import tsx --test \"test/unit/**/*.test.ts\"",
