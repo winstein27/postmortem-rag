@@ -3,7 +3,7 @@ import pgvector from "pgvector/pg";
 import { env } from "../config/env.js";
 
 export function createPool(connectionString: string): pg.Pool {
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString,
     // Awaited by the pool before handing out the client; @types/pg types it as returning void
     // oxlint-disable-next-line typescript/no-misused-promises
@@ -15,6 +15,13 @@ export function createPool(connectionString: string): pg.Pool {
       await pgvector.registerTypes(client);
     },
   });
+  // A connection waiting in the pool can be dropped by the server, e.g. on a restart.
+  // Without a listener, Node.js treats the event as an uncaught error and exits. The
+  // pool has already removed the connection, and the next query opens a new one.
+  pool.on("error", (err) => {
+    console.error("Idle database connection dropped:\n", err);
+  });
+  return pool;
 }
 
 export const pool = createPool(env.DATABASE_URL);
