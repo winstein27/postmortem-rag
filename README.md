@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). `POST /ask` answers from those chunks with cited sources; it is tested with a fake LLM, but has not been run against the real one yet. Evaluation is not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). `POST /ask` answers from those chunks with cited sources. A first manual check against the real LLM (4 questions with `npm run ask`, 2026-12-23) worked for a question about one incident and for an unanswerable one, but questions across incidents got partial lists (see [Known limitations](#known-limitations)). Evaluation is not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -101,6 +101,7 @@ The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every ve
 - **A valid citation is not proof.** The code checks that every `[n]` points to an excerpt the LLM received, not that the excerpt supports the claim. Measuring that needs the planned LLM-as-judge evaluation.
 - **An empty corpus looks like an unanswerable question.** If no document of the current pipeline version is stored, `POST /ask` returns `answered: false` instead of an error.
 - **A slow provider makes a slow request.** `POST /ask` can take about 70 s in the worst case: 10 s for the question's embedding and two attempts of 30 s at the LLM.
+- **Lists across incidents can be incomplete.** A question such as "Which outages were caused by a configuration change?" is answered from 5 chunks only, so the answer can leave out matching incidents without saying so.
 - **English only.** The postmortems, the questions, and the answers are all in English. The language of a question is not checked: one in another language is still searched, but retrieval is not evaluated for it, and the answer is meant to come back in English.
 - **Bracketed numbers in a postmortem can look like citations.** If the model copies text such as `arr[1]` into its answer, the `[1]` is read as a citation of excerpt 1. The prompt reserves square brackets for citations, which makes this unlikely but not impossible.
 - **Small corpus.** `data/urls.txt` holds 50 Cloudflare blog posts (2012 to 2026). Most are postmortems of Cloudflare's own incidents; a few describe how an external event (the Dyn DDoS, the .de DNSSEC failure, the Okta compromise, Heartbleed) affected Cloudflare. Fifty documents is still small for retrieval evaluation.
@@ -246,7 +247,7 @@ The goal is to measure the system, not just demo it.
 - [x] Schema and migrations: `documents` (unique URL, content hash, pipeline version, extracted text), `chunks`, and `pipeline_versions`
 - [x] Chunking (`chunk-v1`: by section, split at paragraphs over 500 tokens with up to 100 tokens of overlap), with tests
 - [x] Embeddings and idempotent replace of a document's chunks
-- [ ] Vector search and `POST /ask` with citations (first end-to-end path)
+- [x] Vector search and `POST /ask` with citations (first end-to-end path)
 - [x] Grow `data/urls.txt` to 50+ postmortems
 - [ ] Golden set and `npm run eval`
 - [ ] Hybrid search with RRF, compared against vector-only
