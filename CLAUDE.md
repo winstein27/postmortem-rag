@@ -21,7 +21,7 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 
 ## Commands
 
-- `npm run producer`, `npm run worker`, `npm run db:migrate`, `npm run smoke`, `npm run queue:stats`
+- `npm run producer`, `npm run worker`, `npm run db:migrate`, `npm run smoke`, `npm run queue:stats`, `npm run search -- "question"`
 - `npm run typecheck`
 - `npm run format` (Prettier, default options), `npm run format:check` (runs in CI)
 - `npm run lint` (Oxlint with type-aware rules, config in `.oxlintrc.json`; runs in CI)

@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Retrieval, the API, and evaluation are not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). The API and evaluation are not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -119,6 +119,7 @@ npm run queue:stats     # message counts per queue, including the DLQ
 ```bash
 npm run producer        # enqueue one message per URL in data/urls.txt
 npm run worker          # consume and ingest (in progress); Ctrl+C stops it after the current message
+npm run search -- "What caused the outage?"  # print the 5 nearest chunks (needs VOYAGE_API_KEY)
 ```
 
 `npm run infra:down` stops the stack. Schema changes go in a new numbered file in `migrations/` (`NNNN_name.sql`), never in an applied one; `npm run db:migrate` applies each pending file in its own transaction and records it in `schema_migrations`. `docker/postgres/init.sql` only enables the vector extension, and runs only when the database volume is created, so after changing it, recreate the volume with `docker compose down -v`.
@@ -184,9 +185,11 @@ src/
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
   db/pipeline-versions.ts    registers the worker's pipeline version; fails on another model or dimensions
   db/document-store.ts       upserts a document and replaces its chunks in one transaction
+  db/chunk-search.ts         exact vector search by cosine distance, within one pipeline version
+  retrieval/retrieve-chunks.ts  embeds a question and returns the 5 nearest chunks
   producer.ts                one message per URL in data/urls.txt
   worker.ts                  polls the queue; downloads, extracts, stores, and acks each message; graceful shutdown
-scripts/                     smoke test and queue stats
+scripts/                     smoke test, queue stats, and search from the terminal
 test/unit, test/integration, test/fakes (fake providers for tests)
 ```
 
