@@ -68,6 +68,20 @@ describe("VoyageEmbeddingsProvider", () => {
     ]);
   });
 
+  it("uses the given timeout", async () => {
+    const { client, calls } = fakeClient();
+    const provider = new VoyageEmbeddingsProvider(client, {
+      timeoutSeconds: 10,
+    });
+
+    await provider.embed(["a question"], "query");
+
+    assert.deepEqual(calls[0]?.options, {
+      timeoutInSeconds: 10,
+      maxRetries: 0,
+    });
+  });
+
   it("returns the vectors in input order when the response is shuffled", async () => {
     const { client } = fakeClient((texts) => ({
       data: texts

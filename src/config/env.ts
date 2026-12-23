@@ -5,6 +5,9 @@ const envSchema = z.object({
     .enum(["development", "test", "production"])
     .default("development"),
   DATABASE_URL: z.url(),
+  /** Address the query API listens on. The default accepts local connections only. */
+  HOST: z.string().min(1).default("127.0.0.1"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   AWS_REGION: z.string().min(1).default("us-east-1"),
   SQS_QUEUE_URL: z.url(),
   /** Set only locally (ElasticMQ). Empty in production, so the SDK uses the AWS endpoint. */

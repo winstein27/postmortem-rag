@@ -9,7 +9,7 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 - **Producer** (`src/producer.ts`): reads `data/urls.txt` and sends one message per postmortem URL to the `postmortem-ingest` queue. Done.
 - **Worker** (`src/worker.ts`): receives one message, downloads the page, extracts title, date, sections, and text, stores the document, splits it into chunks, creates embeddings, replaces the document's chunks in Postgres (pgvector), and only then deletes the message. Done: one message per receive, exponential backoff on receive errors, graceful shutdown on SIGINT/SIGTERM. Storage goes through `src/ingest/ingest-document.ts` (skips when hash and pipeline version match) and `src/db/document-store.ts` (one transaction). Needs `VOYAGE_API_KEY`; registers its pipeline version at startup.
 - **DLQ**: messages that fail 3 times go to `postmortem-ingest-dlq`.
-- **Query API** (next): `POST /ask` with Fastify. Embeds the question, retrieves the top 5 chunks, asks the LLM to answer only from them with `[n]` citations, and returns the sources.
+- **Query API** (`src/server.ts`, `src/api/build-server.ts`): `POST /ask` with Fastify. Embeds the question, retrieves the top 5 chunks, asks the LLM to answer only from them with `[n]` citations, and returns only the cited sources. Done, but not run against the real LLM yet. The answer step is in `src/answer/`, the retrieval in `src/retrieval/`.
 - **Evaluation**: `npm run eval` runs the golden set and prints hit rate@5, MRR, valid citations, and correct refusals.
 
 ## Local stack
@@ -21,7 +21,7 @@ Public overview, design decisions, known limitations, and roadmap: README.md. Ti
 
 ## Commands
 
-- `npm run producer`, `npm run worker`, `npm run db:migrate`, `npm run smoke`, `npm run queue:stats`, `npm run search -- "question"`, `npm run ask -- "question"`
+- `npm run producer`, `npm run worker`, `npm run api`, `npm run db:migrate`, `npm run smoke`, `npm run queue:stats`, `npm run search -- "question"`, `npm run ask -- "question"`
 - `npm run typecheck`
 - `npm run format` (Prettier, default options), `npm run format:check` (runs in CI)
 - `npm run lint` (Oxlint with type-aware rules, config in `.oxlintrc.json`; runs in CI)
@@ -43,6 +43,10 @@ Before saying a task is done, run `npm run typecheck` and `npm run test:unit`, a
 - `maxReceiveCount` 3 and long polling (20 s).
 - The queue is a system boundary: messages are validated with Zod on receive.
 - LLM and embeddings providers sit behind interfaces, so they can be swapped (including for a local model).
+- Vector search: exact scan by cosine distance (no index), top 5, no cap per document, no maximum distance, only documents of the current pipeline version. Ties are broken by chunk id.
+- LLM output is plain text with `[n]` citations, not JSON. A fixed sentence (`NO_ANSWER` in `src/answer/prompt.ts`), alone, means "not answered". Invalid citations are removed and logged; an answer with no valid citation is an error.
+- English only: corpus, questions, and answers. The language of a question is not checked.
+- `POST /ask` errors: 400 invalid question, 502 unusable LLM answer, 500 anything else. The client gets a generic message; details go to the log only.
 - Build order: one end-to-end path first (worker, schema, extraction, chunking, embeddings, vector search, `POST /ask`), then evaluation, then hybrid search with RRF, then hardening.
 
 ## Working agreement

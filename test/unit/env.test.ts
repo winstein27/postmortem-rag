@@ -15,6 +15,19 @@ describe("parseEnv", () => {
     assert.equal(env.SQS_ENDPOINT, undefined);
   });
 
+  it("listens on 127.0.0.1:3000 by default", () => {
+    const env = parseEnv(base);
+    assert.equal(env.HOST, "127.0.0.1");
+    assert.equal(env.PORT, 3000);
+  });
+
+  it("reads PORT as a number and rejects an invalid one", () => {
+    assert.equal(parseEnv({ ...base, PORT: "8080" }).PORT, 8080);
+    for (const PORT of ["abc", "0", "70000", ""]) {
+      assert.throws(() => parseEnv({ ...base, PORT }));
+    }
+  });
+
   it("keeps SQS_ENDPOINT when set (local ElasticMQ)", () => {
     const env = parseEnv({ ...base, SQS_ENDPOINT: "http://localhost:9324" });
     assert.equal(env.SQS_ENDPOINT, "http://localhost:9324");

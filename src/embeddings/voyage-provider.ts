@@ -37,26 +37,33 @@ const MAX_TEXTS_PER_REQUEST = 1000;
 const MAX_TOKENS_PER_REQUEST = 100_000;
 
 /**
- * One call takes at most 30 s, with no retries in the SDK: its default of 2 retries
- * could outlast the 60 s visibility timeout. The queue retries the message instead.
+ * One call takes at most 30 s by default, with no retries in the SDK: its default of
+ * 2 retries could outlast the 60 s visibility timeout. The queue retries the message
+ * instead.
  */
-const REQUEST_OPTIONS: VoyageRequestOptions = {
-  timeoutInSeconds: 30,
-  maxRetries: 0,
-};
+const TIMEOUT_SECONDS = 30;
+const MAX_RETRIES = 0;
 
 export class VoyageEmbeddingsProvider implements EmbeddingsProvider {
   readonly model = VOYAGE_EMBEDDINGS.model;
   readonly dimensions = VOYAGE_EMBEDDINGS.dimensions;
   readonly #client: VoyageClient;
   readonly #maxTokensPerRequest: number;
+  readonly #options: VoyageRequestOptions;
 
   constructor(
     client: VoyageClient,
-    { maxTokensPerRequest = MAX_TOKENS_PER_REQUEST } = {},
+    {
+      maxTokensPerRequest = MAX_TOKENS_PER_REQUEST,
+      timeoutSeconds = TIMEOUT_SECONDS,
+    } = {},
   ) {
     this.#client = client;
     this.#maxTokensPerRequest = maxTokensPerRequest;
+    this.#options = {
+      timeoutInSeconds: timeoutSeconds,
+      maxRetries: MAX_RETRIES,
+    };
   }
 
   /**
@@ -80,7 +87,7 @@ export class VoyageEmbeddingsProvider implements EmbeddingsProvider {
           outputDimension: this.dimensions,
           truncation: false,
         },
-        REQUEST_OPTIONS,
+        this.#options,
       );
 
       vectors.push(...inOrder(response, batch.length));

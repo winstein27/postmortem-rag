@@ -2,7 +2,7 @@
 
 Ask questions about public incident postmortems and get answers grounded in cited sources. Documents flow through a queue-based ingestion pipeline with idempotent workers, and retrieval and answer quality are measured by an automated evaluation.
 
-> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). The answer step (prompt, citation parsing, sources) is written and tested with a fake LLM, but has not been run against the real one yet. The API and evaluation are not built yet. See the [roadmap](#roadmap).
+> **Status: work in progress.** The local stack (Postgres + pgvector, SQS-compatible queue with a dead-letter queue), configuration, queue client, and producer are in place, with tests. The worker polls the queue, downloads and extracts each page, splits it into chunks (`chunk-v1`), creates embeddings with Voyage, and stores the document and its chunks in Postgres idempotently (skipped when the content hash and pipeline version match; otherwise the chunks are replaced in one transaction), then acks the message. It backs off when the queue is unreachable and stops gracefully on SIGINT or SIGTERM. The database schema (`documents`, `chunks`, `pipeline_versions`) and a migration runner are in place. Vector search returns the 5 chunks nearest to a question (`npm run search`). `POST /ask` answers from those chunks with cited sources; it is tested with a fake LLM, but has not been run against the real one yet. Evaluation is not built yet. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -24,7 +24,8 @@ flowchart LR
     Q -.->|after 3 failed receives| D[(postmortem-ingest-dlq)]
     W -->|download, extract, chunk, embed| E[Embeddings API]
     W -->|upsert by content hash| DB[(Postgres + pgvector)]
-    A[POST /ask] -->|hybrid search| DB
+    A[POST /ask] -->|embed the question| E
+    A -->|vector search| DB
     A -->|answer with citations| L[LLM API]
 ```
 
@@ -34,34 +35,38 @@ flowchart LR
 2. The **worker** receives a message, downloads the page, extracts the title, date, sections, and text, stores the extracted text, splits it into chunks, creates embeddings, and replaces the document's chunks in Postgres. It deletes the message only after everything succeeds.
 3. If processing throws, the message is not deleted. It becomes visible again after the visibility timeout and is retried. After 3 receives it moves to `postmortem-ingest-dlq`, so permanent failures don't block the queue.
 
-**Querying** (planned)
+**Querying**
 
-- **Hybrid search:** vector similarity (pgvector) and Postgres full-text search, combined with reciprocal rank fusion (RRF). Postmortems are full of exact terms (BGP, 1.1.1.1, service names) that vector search alone tends to miss.
-- **Answering:** `POST /ask` retrieves the top 5 chunks and asks the LLM to answer only from them, citing each claim as `[n]`. Without support in the sources, it says it doesn't know.
+- **Vector search:** the question is embedded with the model of the chunks, and pgvector returns the 5 nearest chunks by cosine distance.
+- **Answering:** `POST /ask` sends those chunks to the LLM as numbered excerpts and asks it to answer only from them, citing each claim as `[n]`. The response contains only the cited sources. When the excerpts do not answer the question, the API says so instead of guessing.
+- **Hybrid search** (planned): vector similarity and Postgres full-text search, combined with reciprocal rank fusion (RRF). Postmortems are full of exact terms (BGP, 1.1.1.1, service names) that vector search alone tends to miss.
 - **Providers behind an interface:** the LLM and embeddings providers can be swapped, including for a local model, without touching the rest of the code.
 
 ## Design decisions
 
-| Decision                                               | Reason                                                                                                                                                                    |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Standard queue, at-least-once delivery                 | A message can arrive more than once, so the worker must be **idempotent**: processing the same message twice must not duplicate data.                                     |
-| Idempotency by URL, content hash, and pipeline version | Reprocessing an unchanged postmortem is a no-op; a changed page or a changed pipeline replaces the document's chunks in one transaction. See [Idempotency](#idempotency). |
-| Extracted text stored in Postgres                      | Chunking and embeddings can be redone without downloading the pages again, which keeps chunking experiments cheap.                                                        |
-| Visibility timeout 60 s                                | Worst case per message is about 40 s (page download 10 s, one embeddings call 30 s), with one message per receive. To be revisited with measured durations.               |
-| `maxReceiveCount` 3                                    | Two retries for transient failures; permanent failures go to the DLQ.                                                                                                     |
-| Long polling (20 s)                                    | Avoids empty receives and busy loops.                                                                                                                                     |
-| Messages validated with a Zod schema                   | The queue is a system boundary. Each `SqsQueue` takes a schema, so a malformed message throws on receive and, after the retries, ends up in the DLQ.                      |
-| Page download limited to allowed hosts (planned)       | The queue is a system boundary, so the worker must not fetch whatever URL a message carries.                                                                              |
-| SQS API locally via ElasticMQ                          | Same API as Amazon SQS with no account or token. Moving to real SQS only changes `SQS_ENDPOINT` and `SQS_QUEUE_URL`.                                                      |
-| Postgres + pgvector                                    | Vectors, full-text search, and metadata in one database, queried with SQL.                                                                                                |
-| Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                  |
-| Embeddings: Voyage `voyage-4-large`, 1024 dimensions   | Best retrieval quality in the Voyage 4 series, and the corpus fits the free tier. 1024 stays under the 2000-dimension limit of a pgvector HNSW index.                     |
-| Pipeline versions in their own table                   | Each version records its embeddings model and dimensions, so the query API can embed questions with a compatible model. The worker registers its version at startup.      |
-| Chunks by section, split at paragraphs                 | A section is usually one topic of the report. Sections over 500 tokens split into whole paragraphs, with up to 100 tokens of overlap. See [Chunking](#chunking).          |
+| Decision                                               | Reason                                                                                                                                                                                                                            |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Standard queue, at-least-once delivery                 | A message can arrive more than once, so the worker must be **idempotent**: processing the same message twice must not duplicate data.                                                                                             |
+| Idempotency by URL, content hash, and pipeline version | Reprocessing an unchanged postmortem is a no-op; a changed page or a changed pipeline replaces the document's chunks in one transaction. See [Idempotency](#idempotency).                                                         |
+| Extracted text stored in Postgres                      | Chunking and embeddings can be redone without downloading the pages again, which keeps chunking experiments cheap.                                                                                                                |
+| Visibility timeout 60 s                                | Worst case per message is about 40 s (page download 10 s, one embeddings call 30 s), with one message per receive. To be revisited with measured durations.                                                                       |
+| `maxReceiveCount` 3                                    | Two retries for transient failures; permanent failures go to the DLQ.                                                                                                                                                             |
+| Long polling (20 s)                                    | Avoids empty receives and busy loops.                                                                                                                                                                                             |
+| Messages validated with a Zod schema                   | The queue is a system boundary. Each `SqsQueue` takes a schema, so a malformed message throws on receive and, after the retries, ends up in the DLQ.                                                                              |
+| Page download limited to allowed hosts (planned)       | The queue is a system boundary, so the worker must not fetch whatever URL a message carries.                                                                                                                                      |
+| SQS API locally via ElasticMQ                          | Same API as Amazon SQS with no account or token. Moving to real SQS only changes `SQS_ENDPOINT` and `SQS_QUEUE_URL`.                                                                                                              |
+| Postgres + pgvector                                    | Vectors, full-text search, and metadata in one database, queried with SQL.                                                                                                                                                        |
+| Plain SQL and numbered migration files, no ORM         | The queries that matter (vector search, full-text search, RRF) are SQL an ORM would not express anyway, and the schema has three tables.                                                                                          |
+| Embeddings: Voyage `voyage-4-large`, 1024 dimensions   | Best retrieval quality in the Voyage 4 series, and the corpus fits the free tier. 1024 stays under the 2000-dimension limit of a pgvector HNSW index.                                                                             |
+| Pipeline versions in their own table                   | Each version records its embeddings model and dimensions, so vectors of two models never mix under one version. The worker registers its version at startup, and the search reads only documents of the current version.          |
+| Chunks by section, split at paragraphs                 | A section is usually one topic of the report. Sections over 500 tokens split into whole paragraphs, with up to 100 tokens of overlap. See [Chunking](#chunking).                                                                  |
+| Exact vector search by cosine distance, no index       | With a few hundred chunks an exact scan takes milliseconds and misses nothing, so the evaluation measures the embeddings and not an approximate index.                                                                            |
+| Top 5 chunks, with no cap per document                 | A question about one incident needs several chunks of the same post. The evaluation will show whether questions across incidents need a cap.                                                                                      |
+| The LLM returns text with `[n]` markers, not JSON      | JSON would not make the citations correct, so they need checking either way, and plain text works with any model. Citations of excerpts that do not exist are removed and logged; an answer without a valid citation is an error. |
 
 ### Idempotency
 
-The schema is in place (`migrations/`); the worker logic is not built yet:
+The schema is in `migrations/`, and the logic in `src/ingest/ingest-document.ts` and `src/db/document-store.ts`:
 
 - `documents` has one row per URL (unique), with the extracted title, dates, sections, and text, the content hash, and the pipeline version. `chunks` rows belong to a document.
 - The **content hash** is a SHA-256 of all the extracted data that is stored (title, dates, sections), not of the raw HTML, which changes with every blog deploy. A change in the extraction code that changes its output also changes the hash, so it reprocesses the document on its own.
@@ -93,13 +98,16 @@ The rules are versioned (`chunk-v1`, in `src/ingest/chunk-page.ts`) and every ve
 - **A merged section keeps both titles only in `section_title`.** The content of the two sections is joined with a blank line, without the heading of the second one.
 - **Sections are flat.** `h2` and `h3` headings both start a section, so an `h3` section loses the title of the `h2` above it.
 - **Shutdown may outlast the stop timeout.** On SIGINT or SIGTERM the worker cancels a long poll or a backoff wait at once, but finishes the message in progress, which can take about 40 s. `docker stop` waits 10 s and ECS 30 s by default before a SIGKILL; a killed message is not lost, it comes back after the visibility timeout.
+- **A valid citation is not proof.** The code checks that every `[n]` points to an excerpt the LLM received, not that the excerpt supports the claim. Measuring that needs the planned LLM-as-judge evaluation.
+- **An empty corpus looks like an unanswerable question.** If no document of the current pipeline version is stored, `POST /ask` returns `answered: false` instead of an error.
+- **A slow provider makes a slow request.** `POST /ask` can take about 70 s in the worst case: 10 s for the question's embedding and two attempts of 30 s at the LLM.
 - **English only.** The postmortems, the questions, and the answers are all in English. The language of a question is not checked: one in another language is still searched, but retrieval is not evaluated for it, and the answer is meant to come back in English.
 - **Bracketed numbers in a postmortem can look like citations.** If the model copies text such as `arr[1]` into its answer, the `[1]` is read as a citation of excerpt 1. The prompt reserves square brackets for citations, which makes this unlikely but not impossible.
 - **Small corpus.** `data/urls.txt` holds 50 Cloudflare blog posts (2012 to 2026). Most are postmortems of Cloudflare's own incidents; a few describe how an external event (the Dyn DDoS, the .de DNSSEC failure, the Okta compromise, Heartbleed) affected Cloudflare. Fifty documents is still small for retrieval evaluation.
 
 ## Tech stack
 
-Node.js 26 and TypeScript (strict, ESM) · Amazon SQS API (AWS SDK v3) with [ElasticMQ](https://github.com/softwaremill/elasticmq) locally · PostgreSQL 18 with [pgvector](https://github.com/pgvector/pgvector) · Zod for configuration and message validation · [cheerio](https://cheerio.js.org/) for HTML extraction · Docker Compose · `node:test`.
+Node.js 26 and TypeScript (strict, ESM) · Amazon SQS API (AWS SDK v3) with [ElasticMQ](https://github.com/softwaremill/elasticmq) locally · PostgreSQL 18 with [pgvector](https://github.com/pgvector/pgvector) · Zod for configuration, message, and request validation · [Fastify](https://fastify.dev/) for the query API · Voyage embeddings (`voyage-4-large`) · Claude (Sonnet 5.5) for the answers · [cheerio](https://cheerio.js.org/) for HTML extraction · Docker Compose · `node:test`.
 
 ## How this project is built
 
@@ -111,7 +119,7 @@ Requirements: Node.js 26 (see `.nvmrc`) and Docker.
 
 ```bash
 npm install
-cp .env.example .env
+cp .env.example .env    # then set VOYAGE_API_KEY, and ANTHROPIC_API_KEY for the answers
 npm run infra:up        # Postgres + pgvector on 5432, ElasticMQ (SQS API) on 9324
 npm run db:migrate      # applies the pending files in migrations/
 npm run smoke           # checks pgvector and sends/receives one message
@@ -120,10 +128,18 @@ npm run queue:stats     # message counts per queue, including the DLQ
 
 ```bash
 npm run producer        # enqueue one message per URL in data/urls.txt
-npm run worker          # consume and ingest (in progress); Ctrl+C stops it after the current message
+npm run worker          # download, chunk, embed, and store each postmortem (needs VOYAGE_API_KEY); Ctrl+C stops it after the current message
 npm run search -- "What caused the outage?"  # print the 5 nearest chunks (needs VOYAGE_API_KEY)
 npm run ask -- "What caused the outage?"     # answer with cited sources (also needs Anthropic credentials)
+npm run api             # query API on http://127.0.0.1:3000 (same credentials); Ctrl+C stops it
 ```
+
+```bash
+curl http://127.0.0.1:3000/ask -H 'content-type: application/json' \
+  -d '{"question": "What caused the 18 November 2025 outage?"}'
+```
+
+The response is `{ "answered", "answer", "sources": [{ "n", "title", "section", "url", "excerpt" }] }`, with only the cited sources. When the postmortems do not answer the question, `answered` is `false` and `answer` is `null`. Errors are `{ "error", "message" }`: 400 for an invalid question (1 to 500 characters), 502 when the LLM returns no usable answer, and 500 for anything else.
 
 `npm run infra:down` stops the stack. Schema changes go in a new numbered file in `migrations/` (`NNNN_name.sql`), never in an applied one; `npm run db:migrate` applies each pending file in its own transaction and records it in `schema_migrations`. `docker/postgres/init.sql` only enables the vector extension, and runs only when the database volume is created, so after changing it, recreate the volume with `docker compose down -v`.
 
@@ -131,13 +147,16 @@ npm run ask -- "What caused the outage?"     # answer with cited sources (also n
 
 All configuration comes from environment variables, validated at startup by `src/config/env.ts`.
 
-| Variable                                     | Description                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------- |
-| `DATABASE_URL`                               | Postgres connection string.                                               |
-| `AWS_REGION`                                 | AWS region. Defaults to `us-east-1`.                                      |
-| `SQS_QUEUE_URL`                              | URL of the ingest queue.                                                  |
-| `SQS_ENDPOINT`                               | ElasticMQ endpoint locally. Leave empty to use the real AWS SQS endpoint. |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Any value works with ElasticMQ. In AWS, use an IAM role instead.          |
+| Variable                                     | Description                                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `DATABASE_URL`                               | Postgres connection string.                                                         |
+| `AWS_REGION`                                 | AWS region. Defaults to `us-east-1`.                                                |
+| `SQS_QUEUE_URL`                              | URL of the ingest queue.                                                            |
+| `SQS_ENDPOINT`                               | ElasticMQ endpoint locally. Leave empty to use the real AWS SQS endpoint.           |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Any value works with ElasticMQ. In AWS, use an IAM role instead.                    |
+| `VOYAGE_API_KEY`                             | Embeddings. Required by the worker, the API, `npm run search`, and `npm run ask`.   |
+| `ANTHROPIC_API_KEY`                          | LLM, for the API and `npm run ask`. Leave empty to use an `ant auth login` profile. |
+| `HOST`, `PORT`                               | Address of the query API. Defaults to `127.0.0.1` and `3000`.                       |
 
 ## Tests
 
@@ -154,6 +173,8 @@ npm run lint              # Oxlint, including type-aware rules such as no-floati
 CI (GitHub Actions) runs the format check, lint, typecheck, unit tests, and build on every push and pull request, and the integration tests in a separate job against the same Docker Compose stack.
 
 Unit tests that make HTTP requests, such as the page download, run against a local `node:http` server, so they need no network access. The integration tests check, against ElasticMQ, that an unacknowledged message comes back after the visibility timeout and that a message moves to the DLQ after `maxReceiveCount` receives, and, each in a fresh database, that the migrations apply in order, rerun as a no-op, roll back a failing file, record a file atomically with applying it, and apply once when two runners start together. Schema tests check the vector dimension, the foreign keys and cascade, the unique URL and chunk position, that a chunk requires its embedding prefix and a positive token count, that a document requires its estimated input tokens and accepts null billed tokens, that token counts cannot be negative, and that a date round-trips as the same `'YYYY-MM-DD'` string. The chunking unit tests use a fake tokenizer that counts words, so every expected split can be checked by hand. The embeddings tests use a fake provider and a fake Voyage client, with no network. The document store tests run in a fresh database each: a new document with its chunks, replacing every chunk when the hash or pipeline version changes, no change when both match, a full rollback when a chunk fails, and one set of chunks when the same document is stored twice at once; pipeline version registration fails on another model or dimensions.
+
+The vector search tests use simple vectors whose distances are known: order, ties, the limit, the pipeline version filter, and null fields. A pool test drops an idle connection and checks that the process survives. The citation parser, the prompt, the answer step, and the `POST /ask` route are unit tests over a fake search, a fake embeddings provider, and a fake LLM, including the error responses, which must not leak internal messages. No automated test calls Voyage or Anthropic.
 
 ## Project layout
 
@@ -180,11 +201,11 @@ src/
   ingest/content-hash.ts     SHA-256 of the extracted title, dates, and sections
   ingest/pipeline-version.ts current pipeline version: chunking version, model, dimensions
   ingest/ingest-document.ts  skips an unchanged document; otherwise chunks, embeds, and stores it
-  embeddings/voyage-provider.ts  Voyage adapter: batches by API limits, 30 s timeout, no SDK retries
+  embeddings/voyage-provider.ts  Voyage adapter: batches by API limits, 30 s timeout by default, no SDK retries
   embeddings/embeddings-provider.ts  provider interface; embedTexts checks vector count and dimensions
   llm/llm-provider.ts        LLM provider interface; errors for refused, truncated, and empty answers
   llm/claude-provider.ts     Claude adapter (Sonnet 5.5): server-side fallback on refusals, 30 s timeout, 1 retry
-  db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'
+  db/pool.ts                 pg pool with pgvector types registered; `date` read as 'YYYY-MM-DD'; survives dropped idle connections
   db/migrate.ts              applies pending migrations, one transaction each, under an advisory lock
   db/pipeline-versions.ts    registers the worker's pipeline version; fails on another model or dimensions
   db/document-store.ts       upserts a document and replaces its chunks in one transaction
@@ -193,6 +214,9 @@ src/
   answer/prompt.ts           system prompt, no-answer sentence, and the message with the numbered excerpts
   answer/parse-answer.ts     extracts [n] citations, removes invalid ones, rejects an uncited answer
   answer/answer-question.ts  retrieves, asks the LLM, and returns the answer with its cited sources
+  answer/create-answer-deps.ts  wires the real search, embeddings, and LLM (10 s timeout for the question's embedding)
+  api/build-server.ts        POST /ask with Fastify: validation, response, and error codes
+  server.ts                  starts the query API; graceful shutdown
   producer.ts                one message per URL in data/urls.txt
   worker.ts                  polls the queue; downloads, extracts, stores, and acks each message; graceful shutdown
 scripts/                     smoke test, queue stats, and search and ask from the terminal
@@ -244,7 +268,7 @@ The goal is to measure the system, not just demo it.
 
 ## Data and rights
 
-The repository stores only the list of URLs and the ingestion code. Postmortem texts are downloaded on the machine that runs the pipeline and are never committed. Answers quote short excerpts and link to the original post.
+The repository stores only the code and the list of URLs. Postmortem texts are downloaded on the machine that runs the pipeline and are never committed. Answers quote short excerpts and link to the original post.
 
 ## License
 
